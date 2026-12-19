@@ -1,0 +1,61 @@
+services:
+  basilisk-db:
+    image: postgres:16-alpine
+    container_name: basilisk-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=basilisk
+      - POSTGRES_USER=basilisk
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U basilisk"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  basilisk-server:
+    build:
+      context: .
+    container_name: basilisk-server
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    environment:
+      - TZ=Europe/Moscow
+      - PORT=3001
+      - AUTOCARE=0   # автоопека 1657473399 ВЫКЛЮЧЕНА 07.12.2026 по слову владельца; включить: 1 и rm autocare/OFF
+      - DATABASE_URL=postgresql://basilisk:<PASSWORD>@basilisk-db:5432/basilisk
+      - VIDIK_API=1        # банк CROWN для Видика, выключить: 0
+      - VIDIK_PORT=3002
+    ports:
+      - "3056:3001"
+      - "127.0.0.1:3394:3002"   # VIDIK-API: только localhost
+    volumes:
+      # Share cards must survive rebuilds — links to them live in chats/stories.
+      - ./share-cards:/app/server/routes/share-cards
+      # Ad-task proof screenshots must survive rebuilds — advertisers review them
+      # over days, across deploys (Oleg 2026-08-23).
+      - ./ad-proofs:/app/server/ad-proofs
+      - ./crownx:/app/crownx   # список подписчиков X CROWN (crownx)
+      - ./autocare:/app/autocare   # журнал автоопеки 1657473399
+      - /root/.secrets/vidik_basilisk.key:/run/vidik/api.key:ro
+      - /root/.secrets/crownvideo_bot.token:/run/vidik/bot.token:ro
+    depends_on:
+      basilisk-db:
+        condition: service_healthy
+
+  basilisk-bot:
+    build: ./bot
+    container_name: basilisk-bot
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    environment:
+      - TZ=Europe/Moscow
+      # Совладельцы: владелец, Олег, Дрон (18.09) — их задачи принимает бот-инбокс автопилота
+      - TASK_ADMIN_IDS=<ADMIN_TG_ID>,<ADMIN_TG_ID>,446223925
+    volumes:
+      # Admin task intake/outbox — shared with the basilisk-autopilot worker on the host.
+      - ./bot-tasks:/app/tasks

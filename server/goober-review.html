@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Goober: проверка заданий</title>
+<style>
+:root{--bg:#f6f7f9;--fg:#15171a;--card:#fff;--mut:#667;--bd:#dde0e6;--ok:#16a34a;--no:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e8eaed;--card:#1a1d23;--mut:#9aa;--bd:#2c3038}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif;padding:12px 16px;max-width:900px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin:10px 0;display:flex;gap:12px;flex-wrap:wrap}
+.card img{max-width:260px;max-height:260px;border-radius:8px;border:1px solid var(--bd);cursor:zoom-in}
+.info{flex:1;min-width:220px}.mut{color:var(--mut);font-size:13px}
+button{padding:8px 14px;border-radius:8px;border:0;color:#fff;font-size:14px;cursor:pointer;margin:4px 6px 0 0}
+.ok{background:var(--ok)}.no{background:var(--no)}.gr{background:#64748b}
+input{padding:8px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
+a{color:#2563eb}
+</style></head><body>
+<h2>Задания Steal a Goober: проверка</h2>
+<div id="login"><input id="pw" type="password" placeholder="Пароль админки"> <button class="ok" onclick="go()">Войти</button></div>
+<div id="stat" class="mut"></div><div id="list"></div>
+<script>
+let T=sessionStorage.getItem('gtok')||'';
+const H=()=>({'content-type':'application/json',authorization:'Bearer '+T});
+async function go(){const r=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:document.getElementById('pw').value})});const d=await r.json();if(d.token){T=d.token;sessionStorage.setItem('gtok',T);load()}else alert('Неверный пароль')}
+const prof=(t,u)=>{u=encodeURIComponent(u);return (t==='goober_x'||t==='crownx_follow')?'https://x.com/'+u:t==='goober_tiktok'?'https://www.tiktok.com/@'+u:t==='goober_youtube'?'https://www.youtube.com/@'+u:''};
+async function load(){
+  const r=await fetch('/api/admin/goober/proofs',{headers:H()});
+  if(r.status==403){document.getElementById('login').style.display='';return}
+  document.getElementById('login').style.display='none';
+  const d=await r.json();
+  document.getElementById('stat').textContent='Потрачено/обещано '+d.spent+' из '+d.cap+' CROWN. Ждут проверки: '+d.pending.length;
+  const L=document.getElementById('list');L.innerHTML='';
+  for(const p of d.pending){
+    const link=prof(p.type,p.username);
+    const el=document.createElement('div');el.className='card';
+    el.innerHTML='<a href="'+p.url+'" target="_blank"><img src="'+p.url+'"></a><div class="info"><b>'+p.taskTitle.split(' / ')[0]+'</b><br>Ник: <b>'+esc(p.username)+'</b> '+(link?'<a href="'+link+'" target="_blank">профиль</a>':'')+'<br><span class="mut">Игрок '+p.playerId+' @'+esc(p.tgName||'')+', аккаунту '+p.ageDays+' дн., награда '+p.reward+' CROWN, '+new Date(p.createdAt*1000).toLocaleString('ru')+'</span><br></div>';
+    const b=document.createElement('div');b.className='info';
+    b.innerHTML='<button class="ok">Одобрить</button><button class="no">Отклонить</button>';
+    b.children[0].onclick=()=>dec(p,'approve');b.children[1].onclick=()=>{const r=prompt('Причина отказа');if(r)dec(p,'reject',r)};
+    el.appendChild(b);L.appendChild(el)}
+  if(!d.pending.length)L.innerHTML='<p class="mut">Очередь пуста.</p>';
+
+}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function dec(p,action,reason){const r=await fetch('/api/admin/goober/decide',{method:'POST',headers:H(),body:JSON.stringify({taskId:p.taskId,proofId:p.proofId,action,reason})});const d=await r.json();if(!d.ok)alert(d.error||'ошибка');load()}
+if(T)load();
+</script></body></html>

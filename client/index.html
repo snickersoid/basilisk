@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d0a" />
+    <title>Василиски · Crownville</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+      html, body { margin: 0; background: #0b0d0a; }
+      /* Instant boot screen shown before the JS bundle + CSS parse, so the app
+         never looks white/frozen. React replaces #root on mount. */
+      #boot {
+        position: fixed; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 16px;
+        font-family: system-ui, -apple-system, sans-serif; background: #0b0d0a;
+      }
+      #boot .r {
+        width: 54px; height: 54px; border-radius: 50%;
+        border: 3px solid rgba(240, 198, 78, .18); border-top-color: #f0c64e;
+        animation: bspin 1s linear infinite;
+      }
+      #boot .t { color: #f0c64e; font-weight: 800; font-size: 20px; letter-spacing: .5px; }
+      @keyframes bspin { to { transform: rotate(360deg); } }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div id="boot"><div class="r"></div><div class="t">Василиски</div></div></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

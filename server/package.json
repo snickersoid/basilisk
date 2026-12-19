@@ -1,0 +1,23 @@
+{
+  "name": "basilisk-server",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch index.js",
+    "start": "node index.js",
+    "sim": "node scripts/sim-calibrate.js",
+    "sim:legacy": "node scripts/sim-economy.js",
+    "sim:launch": "node scripts/sim-launch.js"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.0.8",
+    "@ton/core": "^0.63.1",
+    "@ton/crypto": "^3.3.0",
+    "@ton/ton": "^16.2.2",
+    "compression": "^1.7.4",
+    "cors": "^2.8.5",
+    "express": "^4.21.0",
+    "express-rate-limit": "^7.5.0",
+    "pg": "^8.20.0"
+  }
+}
