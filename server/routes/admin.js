@@ -631,6 +631,35 @@ router.post('/convert-game-eggs-1212', auth, (req, res) => {
   res.json({ ok: true, ...rec });
 });
 
+// EGGS-SCALES-2012 (Олег 20.12.2026): «переведи зелёные игры и казны в золотые, перемели все в чешуйки, из них — реклама».
+// Разово (метка gameEggsScales2012). Зелёные → золотые по 5000 (как EGGS-GOLD-1212): казна treasuryEggs, у <ADMIN_TG_ID> eggs и promoEggs.
+// Все золотые (казна treasuryGoldenEggs + у <ADMIN_TG_ID> goldenEggs + новые) → золотые чешуйки <ADMIN_TG_ID> по 80 за яйцо (выход «Мастера», YIELD80).
+// Body: { dry?: true }. Остатки зелёных < 5000 остаются. Откат: по записи gameEggsScales2012 вернуть поля.
+router.post('/convert-eggs-scales-2012', auth, (req, res) => {
+  const RATE = 5000, YIELD = 80, pid = '<ADMIN_TG_ID>';
+  const done = db.getSetting('gameEggsScales2012', null);
+  if (done && !req.body?.dry) return res.json({ ok: false, error: 'already_done', done });
+  const p = db.getPlayer(pid);
+  if (!p) return res.status(404).json({ ok: false, error: 'player_not_found' });
+  const fl = (v) => Math.floor(Number(v) || 0);
+  const tre = fl(db.getSetting('treasuryEggs', 0)), treG = fl(db.getSetting('treasuryGoldenEggs', 0));
+  const eggs = fl(p.eggs), promo = fl(p.promoEggs), gold = fl(p.goldenEggs), scales = fl(p.goldScales);
+  const gT = Math.floor(tre / RATE), gE = Math.floor(eggs / RATE), gP = Math.floor(promo / RATE);
+  const allGold = treG + gold + gT + gE + gP, add = allGold * YIELD;
+  const rec = { at: Math.floor(Date.now() / 1000), rate: RATE, yield: YIELD,
+    treasuryEggsBefore: tre, treasuryEggsAfter: tre - gT * RATE, treasuryGoldenBefore: treG,
+    eggsBefore: eggs, eggsAfter: eggs - gE * RATE, promoBefore: promo, promoAfter: promo - gP * RATE,
+    goldenBefore: gold, newGolden: { treasury: gT, eggs: gE, promo: gP }, goldenCrushed: allGold,
+    scalesBefore: scales, scalesAdded: add, scalesAfter: scales + add };
+  if (req.body?.dry) return res.json({ ok: true, dry: true, ...rec });
+  db.setSetting('gameEggsScales2012', rec);   // метка первой — защита от повтора
+  db.setSetting('treasuryEggs', rec.treasuryEggsAfter);
+  db.setSetting('treasuryGoldenEggs', 0);
+  db.updatePlayer(pid, { eggs: rec.eggsAfter, promoEggs: rec.promoAfter, goldenEggs: 0, goldScales: rec.scalesAfter });
+  console.log(`[eggs-scales-2012] золотых ${allGold} (казна ${treG}+${gT}, Олег ${gold}+${gE}+${gP}) → +${add} чешуек Олегу (${scales}→${rec.scalesAfter})`);
+  res.json({ ok: true, ...rec });
+});
+
 // Aggregate dashboard stats.
 router.get('/stats', auth, async (req, res) => {
   const players = db.listPlayers();
