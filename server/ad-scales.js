@@ -13,6 +13,10 @@
 import db from './db.js';
 import { notifyPlayer } from './notify.js';
 import { ADS_SCALES as C } from './config.js';
+import { toCrown, coinsPatch, isFundAd, adPatch } from './coins.js';
+// COINS-2212 (Олег 22.12.2026): это объявления за CROWN. rewardCurrency 'scales' — внутреннее имя; суммы rewardScales,
+// scalesLeft, feeLeft — в монетках (0,01 CROWN). Списания, выплаты и возвраты идут в player.crown (у FUND_ID — в фонд).
+// Наружу (клиенту) такие объявления отдаются как rewardCurrency 'tons' с rewardTons в CROWN — adMoney().
 
 export const SCALES = 'scales';
 export const isScalesAd = (t) => !!t && t.rewardCurrency === SCALES;
@@ -27,7 +31,8 @@ export function scalesRewardBad(reward) {
   return !(Number.isInteger(r) && r >= C.minReward && r <= C.maxReward);
 }
 export const curLabel = (task, amt) => task && task.rewardCurrency === 'tons' ? `${amt} CROWN`
-  : isScalesAd(task) ? `${amt} золотых чешуек` : `${amt} 🥚`;
+  : isScalesAd(task) ? `${toCrown(amt)} CROWN` : `${amt} 🥚`;
+export const adMoney = (t) => (isScalesAd(t) ? { rewardCurrency: 'tons', rewardTons: toCrown(t.rewardScales), rewardScales: null } : {});   // COINS-2212
 const int = (v) => Math.max(0, Math.floor(Number(v) || 0));
 
 // Участвует ли это выполнение в доле пригласившего. Возвращает id пригласившего или null.
@@ -82,12 +87,12 @@ export function scalesPayDoer(taskId, doerId) {
     brought[advId] = +((Number(brought[advId]) || 0) + share).toFixed(6);
     const pend = int(ref.advRefPend) + paid;
     const patch = { advRefAcc: +(acc - paid).toFixed(6), advRefBrought: brought };
-    if (paid) { patch.goldScales = int(ref.goldScales) + paid; patch.advRefEarned = int(ref.advRefEarned) + paid; }
+    if (paid) { Object.assign(patch, coinsPatch(ref, paid)); patch.advRefEarned = int(ref.advRefEarned) + paid; }
     let note = 0;
     if (pend > 0 && now - (Number(ref.advRefNotifyAt) || 0) >= C.notifySec) { note = pend; patch.advRefPend = 0; patch.advRefNotifyAt = now; }
     else patch.advRefPend = pend;
     db.updatePlayer(ref.id, patch);
-    if (note) notifyPlayer(ref.id, `🎁 Рекламное такси: приведённые тобой рекламодатели платят исполнителям — тебе 5%: +${note} золотых чешуек\n🎁 Ad Taxi: advertisers you brought paid their doers — your 5%: +${note} gold scales`);
+    if (note) notifyPlayer(ref.id, `🎁 Рекламное такси: приведённые тобой рекламодатели платят исполнителям — тебе 5%: +${toCrown(note)} CROWN\n🎁 Ad Taxi: advertisers you brought paid their doers — your 5%: +${toCrown(note)} CROWN`);
   }
   db.data.partnerTasks[task.id] = {   // только память: в БД задание запишет вызывающий (см. выше)
     ...task,
@@ -116,7 +121,7 @@ export function scalesRefund(task, reserved = 0) {
   const r = scalesRefundable(task, reserved);
   const amt = r.budget + r.fee;
   const adv = task.createdBy ? db.getPlayer(task.createdBy) : null;
-  if (adv && amt > 0) db.updatePlayer(adv.id, { goldScales: int(adv.goldScales) + amt });
+  if (adv && amt > 0) db.updatePlayer(adv.id, adPatch(adv, amt, isFundAd(task)));   // COINS-2212
   return { refunded: adv ? amt : 0, budget: r.budget, fee: r.fee, patch: { scalesLeft: r.keep, feeLeft: r.keepFee } };
 }
 

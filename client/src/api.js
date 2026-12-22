@@ -92,6 +92,7 @@ export const api = {
   xferSend: (amount) => req('POST', '/api/wallet/xfer/send', { amount }),
 
   tasks: () => req('GET', '/api/tasks'),
+  vidikTasks: (fresh) => req('GET', '/api/vidik-tasks' + (fresh ? '?fresh=1' : '')),   // VIDIK-TASKS 22.12
   claimTask: (taskId) => req('POST', '/api/tasks/claim', { taskId }),
   openTask: (taskId) => req('POST', '/api/tasks/open', { taskId }),   // PARTNER-BOT 26.11
   placeAd: (ad) => req('POST', '/api/tasks/place', ad),

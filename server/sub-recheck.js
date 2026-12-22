@@ -11,6 +11,8 @@
 import db from './db.js';
 import { chatMemberState, retainChatId, tokenOf } from './events.js';
 import { notifyPlayer } from './notify.js';
+import { isFundAd, adPatch } from './coins.js';   // COINS-2212
+import { scalesOffState } from './scales-off.js';
 
 export const SUB_STAY_DAYS = 7;
 // CROWN rewards are withdrawable: their clawback + advertiser refund stays OFF until
@@ -51,6 +53,8 @@ export async function subRecheckTick() {
         const isCrown = task.rewardCurrency === 'tons';
         const isScl = task.rewardCurrency === 'scales';   // ADS-SCALES: чешуйки как яйца — списываем сразу
         if (isCrown && !SUB_RECHECK_CROWN) continue;
+        // COINS-2212: награда после отмены чешуек пришла в CROWN — на неё то же правило, что на CROWN (списание выключено)
+        if (isScl && !SUB_RECHECK_CROWN && at[taskId] >= (Number(scalesOffState()?.at) || Infinity)) continue;
         const chats = chatsOf(task);
         if (!chats.length) continue;
         let left = false;
@@ -77,7 +81,7 @@ export async function subRecheckTick() {
         if (task.createdBy && take > 0) {
           const adv = db.getPlayer(task.createdBy);
           if (adv) {
-            db.updatePlayer(adv.id, isScl ? { goldScales: Math.floor(adv.goldScales || 0) + take } : isCrown   // ADS-SCALES
+            db.updatePlayer(adv.id, isScl ? adPatch(adv, take, isFundAd(task)) : isCrown   // COINS-2212
               ? { crown: +((adv.crown || 0) + take).toFixed(2) }
               : (task.promoFunded ? { promoEggs: (adv.promoEggs || 0) + take } : { eggs: (adv.eggs || 0) + take }));   // PROMO-EGGS
             notifyPlayer(adv.id, `↩️ Исполнитель отписался от канала по вашей рекламе «${task.title}» раньше ${SUB_STAY_DAYS} дней — вам возвращено ${take} ${cur}.`);

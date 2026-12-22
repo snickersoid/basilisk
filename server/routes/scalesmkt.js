@@ -105,6 +105,27 @@ export function scalesMktSweep() {
   if (n) { saveBook(b); console.log(`[scales-mkt] просрочено ${n} заявок`); }
   return n;
 }
+// COINS-2212: рынок закрыт — вернуть всё из резерва: CROWN покупателям, чешуйки со сбором продавцам. Одна запись книги.
+export function scalesMktCloseAll() {
+  const b = book(), t = now();
+  let n = 0;
+  for (const o of Object.values(b.bids)) {
+    if (o.status !== 'active') continue;
+    const p = db.getPlayer(o.buyerId), back = int(o.escrowU);
+    if (p && back > 0) db.updatePlayer(p.id, { crown: fromU(crownU(p) + back) });
+    b.bids[o.id] = { ...o, escrowU: 0, status: 'closed', closedAt: t, returnedU: back };
+    console.log(`[scales-mkt] закрытие рынка: заявка #${o.id} ${o.buyerId} +${fromU(back)} CROWN`); n++;
+  }
+  for (const o of Object.values(b.asks)) {
+    if (o.status !== 'active') continue;
+    const p = db.getPlayer(o.sellerId), back = int(o.amount) + int(o.feeLeft);
+    if (p && back > 0) db.updatePlayer(p.id, { goldScales: int(p.goldScales) + back });
+    b.asks[o.id] = { ...o, amount: 0, feeLeft: 0, status: 'closed', closedAt: t, returned: back };
+    console.log(`[scales-mkt] закрытие рынка: лот #${o.id} ${o.sellerId} +${back} чешуек`); n++;
+  }
+  if (n) saveBook(b);
+  return n;
+}
 setInterval(() => { try { scalesMktSweep(); } catch (e) { console.warn('[scales-mkt] sweep', e?.message); } }, 600000).unref?.();
 
 router.get('/', (req, res) => {

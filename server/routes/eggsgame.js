@@ -16,7 +16,7 @@ const router = express.Router();
 
 const MS_PER_EGG = Number(process.env.EGGS_GAME_MS_PER_EGG || 270);   // быстрее игра яйца не роняет (темп ≥ 250 мс, разнос падений ≥ 280 мс)
 const DAY_GREEN = Number(process.env.EGGS_GAME_DAY_GREEN || 3000);   // зелёных яиц в сутки на игрока
-const DAY_GOLD = Number(process.env.EGGS_GAME_DAY_GOLD || 10);       // золотых яиц в сутки на игрока (Олег 24.11: до 10)
+const DAY_GOLD = Number(process.env.EGGS_GAME_DAY_GOLD || 5);        // золотых яиц в сутки на игрока (Олег 22.12: до 5; было 10)
 const GOLD_EVERY = Number(process.env.EGGS_GAME_GOLD_EVERY || 60);   // шанс золотого 1 из 60 (Олег 24.11)
 const GOLD_FROM = Number(process.env.EGGS_GAME_GOLD_FROM || 60);     // первое золотое — не раньше 60-го яйца партии
 const GOLD_SPAN = 4000;   // на сколько яиц вперёд расписывать партию (3000 в сутки — с запасом)

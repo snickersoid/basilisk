@@ -1,5 +1,6 @@
 import express from 'express';
-import { scalesRefund } from '../ad-scales.js';   // ADS-SCALES
+import { scalesRefund, curLabel } from '../ad-scales.js';   // ADS-SCALES
+import { coinsPatch, adPatch, isFundAd, toCrown } from '../coins.js';   // COINS-2212
 import crypto from 'crypto';
 import db from '../db.js';
 import { approveWithdrawal, rejectWithdrawal } from '../auto-payout.js';
@@ -33,8 +34,8 @@ function adQualifiesForBroadcast(t) {
 function adBroadcastText(t) {
   const isTon = t.rewardCurrency === 'tons';
   const isScl = t.rewardCurrency === 'scales';   // ADS-SCALES
-  const sym = isTon ? 'CROWN' : isScl ? 'золотых чешуек' : '🥚';
-  const rew = isTon ? (t.rewardTons || 0) : isScl ? (t.rewardScales || 0) : (t.rewardEggs || 0);
+  const sym = isTon ? 'CROWN' : isScl ? 'CROWN' : '🥚';
+  const rew = isTon ? (t.rewardTons || 0) : isScl ? toCrown(t.rewardScales) : (t.rewardEggs || 0);
   return [
     `📢 <b>Новое рекламное задание в «Василисках»!</b>`,
     ``,
@@ -523,13 +524,13 @@ router.post('/contract/resolve', auth, (req, res) => {
     if (share > 0) for (const pid of losers) {
       const pl = db.getPlayer(pid);
       if (!pl) continue;
-      db.updatePlayer(pid, { goldScales: Math.floor(pl.goldScales || 0) + share });
-      notifyPlayer(pid, `⚖️ Администрация заблокировала недобросовестное задание «${task.title}». Вам компенсировано +${share} золотых чешуек.`);
+      db.updatePlayer(pid, coinsPatch(pl, share));
+      notifyPlayer(pid, `⚖️ Администрация заблокировала недобросовестное задание «${task.title}». Вам компенсировано +${curLabel(task, share)}.`);
       payouts.push({ playerId: pid, amount: share });
     }
     const back = pool - share * payouts.length + Math.max(0, Math.floor(task.feeLeft || 0));
     const adv = task.createdBy ? db.getPlayer(task.createdBy) : null;
-    if (adv && back > 0) db.updatePlayer(adv.id, { goldScales: Math.floor(adv.goldScales || 0) + back });
+    if (adv && back > 0) db.updatePlayer(adv.id, adPatch(adv, back, isFundAd(task)));
     db.upsertTask(id, { ...task, scalesLeft: 0, feeLeft: 0, active: false, adStatus: 'blocked', budgetLeft: 0 });
     if (task.createdBy) notifyPlayer(task.createdBy, `⛔ Ваше договорное задание «${task.title}» заблокировано администрацией за нарушения. Остаток бюджета распределён среди пострадавших исполнителей.`);
     return res.json({ ok: true, action: 'block', currency: 'scales', pool, losers: losers.length, payouts, returned: back });

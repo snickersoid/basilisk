@@ -6,7 +6,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import db from '../db.js';
 import { creditReferralFromTaskEarn } from '../referral.js';   // TAXI-REF
-import { isScalesAd, scalesCost, scalesRewardBad, scalesPayDoer, scalesRefund, feeUnitOf, curLabel } from '../ad-scales.js';   // ADS-SCALES
+import { isScalesAd, scalesCost, scalesRewardBad, scalesPayDoer, scalesRefund, feeUnitOf, curLabel, adMoney } from '../ad-scales.js';   // ADS-SCALES
+import { coinsPatch, toCrown, toCoins, adHave, adPatch, isFundAd } from '../coins.js';   // COINS-2212
 import { ADS_SCALES } from '../config.js';   // ADS-SCALES
 import { swOn, swAt, swState, eggAdsAutoCancelOn } from '../sw1212.js';   // PKG-1212
 import { publicPlayer } from './farm.js';
@@ -470,7 +471,7 @@ function paidEntryShortfall({ title, desc, proofSpec }, currency, reward) {
   for (const m of text.matchAll(PAID_ENTRY_TON_RE)) needTon = Math.max(needTon, Number(m[1].replace(',', '.')) || 0);
   if (!(needTon > 0)) return null;
   const rate = Number(db.getSetting('crownRate', 0)) || 0;   // CROWN per 1 TON
-  if (currency === 'scales') return null;   // ADS-SCALES/PKG-1212: у чешуек нет курса — порог платного входа не считаем
+  if (currency === 'scales') { currency = 'tons'; reward = reward / 100; }   // COINS-2212: монетки → CROWN
   if (currency === 'tons' && !(rate > 0)) return null;        // rate unknown → can't judge
   const rewardTon = currency === 'tons' ? reward / rate : reward * PAID_ENTRY_EGG_TON;
   if (rewardTon + 1e-9 >= needTon) return null;
@@ -486,8 +487,8 @@ function adQualifiesForBroadcast(t) {
 function adBroadcastText(t) {
   const isTon = t.rewardCurrency === 'tons';
   const isScl = t.rewardCurrency === 'scales';   // ADS-SCALES
-  const sym = isTon ? 'CROWN' : isScl ? 'золотых чешуек' : '🥚';
-  const rew = isTon ? (t.rewardTons || 0) : isScl ? (t.rewardScales || 0) : (t.rewardEggs || 0);
+  const sym = isTon ? 'CROWN' : isScl ? 'CROWN' : '🥚';
+  const rew = isTon ? (t.rewardTons || 0) : isScl ? toCrown(t.rewardScales) : (t.rewardEggs || 0);
   return [
     `📢 <b>Новое рекламное задание в «Василисках»!</b>`,
     ``,
@@ -506,6 +507,7 @@ function publicAd(t) {
     rewardEggs: t.rewardEggs ?? null,
     rewardTons: t.rewardTons ?? null,
     rewardScales: t.rewardScales ?? null,   // ADS-SCALES
+    ...adMoney(t),   // COINS-2212
     status: t.adStatus,                       // pending | approved | rejected | done
     budgetTotal: t.budgetTotal ?? null,
     budgetLeft: t.budgetLeft ?? null,
@@ -543,6 +545,7 @@ function publicTask(t, done, proofStatus, playerId, linkSet) {
     rewardEggs: t.rewardEggs ?? null,
     rewardTons: t.rewardTons ?? null,
     rewardScales: t.rewardScales ?? null,   // ADS-SCALES
+    ...adMoney(t),   // COINS-2212
     link: cleanAdLink(t.link) || null,
     // Manual-proof ads (like/comment/bot): the client shows a screenshot-upload
     // flow instead of instant "check", and surfaces the advertiser-review status.
@@ -590,10 +593,10 @@ router.get('/', (req, res) => {
     .filter(t => t.active !== false)
     .filter(t => !(t.rewardCurrency === 'tons' && (Number(t.rewardTons) || 0) < AD_LIST_MIN_TON))
     .sort((a, b) => {
-      const rk = x => x.rewardCurrency === 'tons' ? 2 : x.rewardCurrency === 'scales' ? 1 : 0;   // ADS-SCALES: CROWN → чешуйки → яйца
+      const rk = x => (x.rewardCurrency === 'tons' || x.rewardCurrency === 'scales') ? 2 : 0;   // COINS-2212: всё за CROWN вместе, потом яйца
       const aTon = rk(a), bTon = rk(b);
       if (aTon !== bTon) return bTon - aTon;                       // GRAM/TON ads first
-      const rv = (x, k) => k === 2 ? (Number(x.rewardTons) || 0) : k === 1 ? (Number(x.rewardScales) || 0) : (Number(x.rewardEggs) || 0);
+      const rv = (x, k) => k === 2 ? (isScalesAd(x) ? toCrown(x.rewardScales) : Number(x.rewardTons) || 0) : (Number(x.rewardEggs) || 0);
       const ar = rv(a, aTon);
       const br = rv(b, bTon);
       return br - ar;                                              // then higher reward first
@@ -684,7 +687,7 @@ router.post('/claim', async (req, res) => {
   player = db.updatePlayer(player.id, {
     ...(rewardIsTon
       ? { crown: +((player.crown || 0) + rewardAmt).toFixed(2) }   // CROWN-native ad-taxi (Олег 2026-09-24): reward paid in real CROWN
-      : rewardIsScl ? { goldScales: Math.floor(db.getPlayer(player.id)?.goldScales || 0) + rewardAmt }   // ADS-SCALES: из эскроу (свежий баланс: исполнитель мог быть и пригласившим)
+      : rewardIsScl ? coinsPatch(db.getPlayer(player.id), rewardAmt)   // ADS-SCALES: из эскроу (свежий баланс: исполнитель мог быть и пригласившим)
       : { eggs: (player.eggs || 0) + rewardAmt }),
     tasksDone: [...(player.tasksDone || []), taskId],
     tasksDoneAt: { ...(player.tasksDoneAt || {}), [taskId]: Math.floor(Date.now() / 1000) },
@@ -695,7 +698,7 @@ router.post('/claim', async (req, res) => {
       ? { retainPaid: { ...(player.retainPaid || {}), [taskId]: Math.floor(Date.now() / 86400000) } }
       : {}),
   });
-  creditReferralFromTaskEarn(player.id, rewardAmt, rewardIsScl ? 'scales' : rewardIsTon);   // TAXI-REF claim: 2% пригласившему
+  creditReferralFromTaskEarn(player.id, rewardIsScl ? rewardAmt / 100 : rewardAmt, rewardIsScl || rewardIsTon);   // TAXI-REF claim: 2% пригласившему
   // User-ad: spend one unit of the advertiser's pre-paid budget; close when empty.
   if (task.adStatus) {
     const bt = rewardIsScl ? (db.data.partnerTasks[task.id] || task) : task;   // ADS-SCALES: свежая запись (эскроу уже списан)
@@ -706,7 +709,7 @@ router.post('/claim', async (req, res) => {
   if (isSubTask(task)) {
     notifyPlayer(player.id, `✅ Награда за подписку «${task.title}» получена. Оставайтесь на канале не менее ${SUB_STAY_DAYS} дней — если отпишетесь раньше, награда будет списана.`);
   }
-  res.json({ ok: true, reward: rewardAmt, currency: rewardIsTon ? 'tons' : rewardIsScl ? 'scales' : 'eggs', rewardEggs: task.rewardEggs || 0, player: publicPlayer(player) });
+  res.json({ ok: true, reward: rewardIsScl ? toCrown(rewardAmt) : rewardAmt, currency: rewardIsTon || rewardIsScl ? 'tons' : 'eggs', rewardEggs: task.rewardEggs || 0, player: publicPlayer(player) });
 });
 
 // ── Manual proof: doer submits a screenshot (+ username for `bot`) ────────────
@@ -822,6 +825,7 @@ router.get('/ad-proofs', (req, res) => {
       rewardEggs: t.rewardEggs ?? null,
       rewardTons: t.rewardTons ?? null,
       rewardScales: t.rewardScales ?? null,   // ADS-SCALES
+      ...adMoney(t),   // COINS-2212
       budgetLeft: t.budgetLeft ?? null,
       budgetTotal: t.budgetTotal ?? null,
       proofs: (t.proofs || [])
@@ -887,12 +891,12 @@ router.post('/ad-proofs/decide', (req, res) => {
       db.updatePlayer(doer.id, {
         ...(rewardIsTon
           ? { crown: +((doer.crown || 0) + rewardAmt).toFixed(2) }   // CROWN-native ad-taxi (Олег 2026-09-24)
-          : rewardIsScl ? { goldScales: Math.floor(db.getPlayer(doer.id)?.goldScales || 0) + rewardAmt }   // ADS-SCALES: из эскроу, свежий баланс
+          : rewardIsScl ? coinsPatch(db.getPlayer(doer.id), rewardAmt)   // ADS-SCALES: из эскроу, свежий баланс
           : { eggs: (doer.eggs || 0) + rewardAmt }),
         tasksDone: [...(doer.tasksDone || []), task.id],
         tasksDoneAt: { ...(doer.tasksDoneAt || {}), [task.id]: now },
       });
-      creditReferralFromTaskEarn(doer.id, rewardAmt, rewardIsScl ? 'scales' : rewardIsTon);   // TAXI-REF proof: 2% пригласившему
+      creditReferralFromTaskEarn(doer.id, rewardIsScl ? rewardAmt / 100 : rewardAmt, rewardIsScl || rewardIsTon);   // TAXI-REF proof: 2% пригласившему
     }
     proof.status = 'approved'; proof.decidedAt = now; proofs[idx] = proof;
     // Consume one prepaid slot; close the ad when the budget runs out.
@@ -1043,6 +1047,7 @@ router.get('/contract/thread', (req, res) => {
     rewardEggs: task.rewardEggs ?? null,
     rewardTons: task.rewardTons ?? null,
     rewardScales: task.rewardScales ?? null,   // ADS-SCALES
+    ...adMoney(task),   // COINS-2212
     counterpart: isDoer ? String(task.createdBy || '') : String(sub.playerId),
     counterpartUsername: isDoer ? '' : (sub.username || ''),
     // RATING 28.11: rating of the OTHER side (doer sees advertiser's, advertiser sees doer's).
@@ -1064,6 +1069,7 @@ router.get('/contract/inbox', (req, res) => {
       rewardEggs: t.rewardEggs ?? null,
       rewardTons: t.rewardTons ?? null,
       rewardScales: t.rewardScales ?? null,   // ADS-SCALES
+      ...adMoney(t),   // COINS-2212
       budgetLeft: t.budgetLeft ?? null,
       budgetTotal: t.budgetTotal ?? null,
       submissions: (t.submissions || [])
@@ -1130,12 +1136,12 @@ function applyContractApproval(task, subs, idx, { auto = false } = {}) {
     db.updatePlayer(doer.id, {
       ...(rewardIsTon
         ? { crown: +((doer.crown || 0) + rewardAmt).toFixed(2) }   // CROWN-native ad-taxi (Олег 2026-09-24)
-        : rewardIsScl ? { goldScales: Math.floor(db.getPlayer(doer.id)?.goldScales || 0) + rewardAmt }   // ADS-SCALES: из эскроу, свежий баланс
+        : rewardIsScl ? coinsPatch(db.getPlayer(doer.id), rewardAmt)   // ADS-SCALES: из эскроу, свежий баланс
         : { eggs: (doer.eggs || 0) + rewardAmt }),
       tasksDone: [...(doer.tasksDone || []), task.id],
       tasksDoneAt: { ...(doer.tasksDoneAt || {}), [task.id]: now },
     });
-    creditReferralFromTaskEarn(doer.id, rewardAmt, rewardIsScl ? 'scales' : rewardIsTon);   // TAXI-REF contract: 2% пригласившему
+    creditReferralFromTaskEarn(doer.id, rewardIsScl ? rewardAmt / 100 : rewardAmt, rewardIsScl || rewardIsTon);   // TAXI-REF contract: 2% пригласившему
   }
   sub.status = 'approved'; sub.decidedAt = now; if (auto) sub.autoApproved = true;
   deleteSubmissionImages(sub);   // review done → keep no screenshot (self-cleaning server)
@@ -1509,14 +1515,17 @@ router.post('/place', async (req, res) => {
   // как CROWN) — это НЕ вывод/выплата, тратится только собственный пред-эскроу
   // рекламодателя. Реальный TON никуда не двигается. Яйца — как прежде.
   // ADS-SCALES (Олег 01.12.2026): третья валюта — золотые чешуйки (player.goldScales).
-  const currency = (req.body?.currency === 'crown' || req.body?.currency === 'tons') ? 'tons' : req.body?.currency === 'scales' ? 'scales' : 'eggs';
-  const reward = currency === 'tons' ? +Number(req.body?.rewardTons || 0).toFixed(6)
-    : currency === 'scales' ? Number(req.body?.rewardScales ?? req.body?.reward ?? 0)
+  // COINS-2212 (Олег 22.12.2026): реклама только за CROWN. Любое новое объявление ведётся в монетках (0,01 CROWN) с
+  // эскроу и сбором 10% (внутреннее имя валюты — 'scales'). Из чешуек платит только служебный вход — рекламный фонд.
+  const reqCur = String(req.body?.currency || '');
+  if (reqCur === 'scales' && !req.ownerPromo) return res.status(400).json({ error: 'scales_ads_closed' });
+  const fromFund = reqCur === 'scales';
+  const currency = (reqCur === 'crown' || reqCur === 'tons' || reqCur === 'scales') ? 'scales' : 'eggs';
+  const reward = currency === 'scales' ? (fromFund ? Number(req.body?.rewardScales ?? req.body?.reward ?? 0) : toCoins(req.body?.rewardTons))
     : Math.floor(Number(req.body?.rewardEggs) || 0);
   // PKG-1212: с даты 12.12 новые объявления — только за золотые чешуйки или CROWN (зелёные из рекламы ушли,
   // в т.ч. служебный вход автопромо); до даты чешуек в рекламе ещё нет. Дата — settings.sw1212 (set-date.sh).
-  if (currency === 'eggs' && swOn()) return res.status(400).json({ error: 'green_ads_closed', since: swAt(), allowed: ['scales', 'crown'] });
-  if (currency === 'scales' && !swOn()) return res.status(400).json({ error: 'scales_ads_soon', at: swAt() });
+  if (currency === 'eggs' && swOn()) return res.status(400).json({ error: 'green_ads_closed', since: swAt(), allowed: ['crown'] });
 
   let instrList = [];
   let partnerBot = null;   // PARTNER-BOT 26.11
@@ -1556,7 +1565,7 @@ router.post('/place', async (req, res) => {
   if (currency === 'tons') {
     if (!(reward >= AD_MIN_TON && reward <= AD_MAX_TON)) return res.status(400).json({ error: 'bad_reward_ton', min: AD_MIN_TON, max: AD_MAX_TON });
   } else if (currency === 'scales') {   // ADS-SCALES: 10–10 000 чешуек за действие, целое
-    if (scalesRewardBad(reward)) return res.status(400).json({ error: 'bad_reward_scales', min: ADS_SCALES.minReward, max: ADS_SCALES.maxReward });
+    if (scalesRewardBad(reward)) return res.status(400).json({ error: 'bad_reward_ton', min: AD_MIN_TON, max: AD_MAX_TON });
   } else if (isContract) {
     // Raised egg floor for contract tasks (50 base, +50/screenshot, +50/new-refs-only).
     const min = contractMinEggs(proofRequired, newRefsOnly);
@@ -1565,7 +1574,7 @@ router.post('/place', async (req, res) => {
     if (reward < AD_MIN_REWARD) return res.status(400).json({ error: 'bad_reward', min: AD_MIN_REWARD });
   }
   const paid = paidEntryShortfall({ title, desc, proofSpec }, currency, reward);
-  if (paid) return res.status(400).json({ error: 'reward_below_entry_cost', ...paid, currency: currency === 'tons' ? 'crown' : currency });
+  if (paid) return res.status(400).json({ error: 'reward_below_entry_cost', ...paid, currency: currency === 'eggs' ? 'eggs' : 'crown' });
 
   const mine =db.listTasks().filter(t => String(t.createdBy || '') === String(player.id) && (t.adStatus === 'pending' || t.adStatus === 'approved'));
   const maxOpen = String(player.id) === OWNER_ID ? AD_MAX_OPEN_OWNER : AD_MAX_OPEN_PER_USER;   // OWNER-PROMO
@@ -1599,9 +1608,10 @@ router.post('/place', async (req, res) => {
     updated = db.updatePlayer(player.id, { crown: +((player.crown || 0) - cost).toFixed(2) });
   } else if (currency === 'scales') {   // ADS-SCALES: бюджет и сбор сразу с золотых чешуек
     const pl = db.getPlayer(player.id) || player;   // свежая запись (выше мог быть await)
-    const have = Math.floor(pl.goldScales || 0);
-    if (have < sc.total) return res.status(400).json({ error: 'not_enough_scales', need: sc.total, have, fee: sc.fee });
-    updated = db.updatePlayer(pl.id, { goldScales: have - sc.total, ...(pl.scalesAdFirstAt ? {} : { scalesAdFirstAt: Math.floor(Date.now() / 1000) }) });
+    const have = adHave(pl, fromFund);
+    if (have < sc.total) return res.status(400).json(fromFund ? { error: 'not_enough_scales', need: sc.total, have, fee: sc.fee }
+      : { error: 'not_enough_crown', need: toCrown(sc.total), have: toCrown(have), fee: toCrown(sc.fee) });
+    updated = db.updatePlayer(pl.id, { ...adPatch(pl, -sc.total, fromFund), ...(pl.scalesAdFirstAt ? {} : { scalesAdFirstAt: Math.floor(Date.now() / 1000) }) });
   } else if (req.ownerPromo) {   // PROMO-EGGS: служебный вход платит только рекламными яйцами
     ensurePromoGrant(); const pp = db.getPlayer(player.id);
     if ((pp.promoEggs || 0) < cost) return res.status(400).json({ error: 'not_enough_promo_eggs', need: cost, have: pp.promoEggs || 0 });
@@ -1636,6 +1646,7 @@ router.post('/place', async (req, res) => {
     // Договорное задание по заказу: brief, "how to verify" text, flags, deadline, log.
     ...(isContract ? { desc, proofSpec, proofRequired, newRefsOnly, deadlineHours, submissions: [], ...(instrImages.length ? { instrImages } : {}), ...(autoCheck ? { autoCheck: true, answer } : {}) } : {}),
     createdBy: String(player.id),
+    ...(currency === 'scales' && !fromFund ? { crownFunded: true } : {}),   // COINS-2212: оплачено с баланса CROWN, не из фонда
     budgetTotal: count,
     budgetLeft: count,
     ...(currency === 'tons' ? { escrowTons: cost } : currency === 'scales'
@@ -1654,7 +1665,7 @@ router.post('/place', async (req, res) => {
       })
       .catch(e => console.warn('[ad-broadcast]', e?.message));
   }
-  res.json({ ok: true, ad: publicAd(rec), cost, currency, ...(sc ? { fee: sc.fee, total: sc.total } : {}), player: publicPlayer(updated), ...(req.ownerPromo ? { promoEggs: updated.promoEggs || 0 } : {}) });
+  res.json({ ok: true, ad: publicAd(rec), cost: sc ? toCrown(cost) : cost, currency: sc ? 'tons' : currency, ...(sc ? { fee: toCrown(sc.fee), total: toCrown(sc.total) } : {}), player: publicPlayer(updated), ...(req.ownerPromo ? { promoEggs: updated.promoEggs || 0 } : {}) });
 });
 
 // Cancel one of the caller's OWN ads (Oleg 2026-08-08). Only the author may cancel,
@@ -1676,8 +1687,8 @@ router.post('/cancel', (req, res) => {
     const reserved = scalesReserved(task);
     const r = scalesRefund(task, reserved);
     db.upsertTask(task.id, { ...task, ...r.patch, active: false, adStatus: 'cancelled', budgetLeft: 0 });
-    return res.json({ ok: true, status: 'cancelled', refunded: r.refunded, refundedBudget: r.budget, refundedFee: r.fee,
-      held: r.patch.scalesLeft + r.patch.feeLeft, currency: 'scales', player: publicPlayer(db.getPlayer(req.telegramId)) });
+    return res.json({ ok: true, status: 'cancelled', refunded: toCrown(r.refunded), refundedBudget: toCrown(r.budget), refundedFee: toCrown(r.fee),
+      held: toCrown(r.patch.scalesLeft + r.patch.feeLeft), currency: 'tons', player: publicPlayer(db.getPlayer(req.telegramId)) });
   }
   const player = db.getPlayer(req.telegramId);
   const refundTon = task.rewardCurrency === 'tons';
@@ -2030,26 +2041,28 @@ function scalesResettle(task, newReward, slots) {
   const held = Math.floor(task.scalesLeft || 0) + Math.floor(task.feeLeft || 0);
   return { fu, target, targetFee, charge: target + targetFee - held };   // charge > 0 — доплатить, < 0 — вернуть
 }
-function scalesMove(player, charge) {   // списать (charge > 0) или вернуть (charge < 0) чешуйки рекламодателю
-  const have = Math.floor(player.goldScales || 0);
-  if (charge > 0 && have < charge) return { error: { error: 'not_enough_scales', need: charge, have } };
-  return { player: charge ? db.updatePlayer(player.id, { goldScales: have - charge }) : player };
+// новая цена из запроса: rewardTons — CROWN, rewardScales — монетки (служебный вход)
+const reqCoins = (b) => (b?.rewardScales != null && b.rewardScales !== '' ? Number(b.rewardScales) : (b?.rewardTons ?? b?.reward) == null || (b?.rewardTons ?? b?.reward) === '' ? null : toCoins(b.rewardTons ?? b.reward));   // COINS-2212
+function scalesMove(player, charge, fund) {   // списать (charge > 0) или вернуть (charge < 0) монетки рекламодателю
+  const have = adHave(player, fund);
+  if (charge > 0 && have < charge) return { error: { error: 'not_enough_crown', need: toCrown(charge), have: toCrown(have) } };
+  return { player: charge ? db.updatePlayer(player.id, adPatch(player, -charge, fund)) : player };
 }
 
 function repriceScales(req, res, task) {
   const oldReward = Math.floor(task.rewardScales || 0);
-  const newReward = Number(req.body?.rewardScales ?? req.body?.reward ?? 0);
-  if (scalesRewardBad(newReward)) return res.status(400).json({ error: 'bad_reward_scales', min: ADS_SCALES.minReward, max: ADS_SCALES.maxReward });
+  const newReward = reqCoins(req.body) ?? 0;
+  if (scalesRewardBad(newReward)) return res.status(400).json({ error: 'bad_reward_ton', min: AD_MIN_TON, max: AD_MAX_TON });
   if (newReward === oldReward) return res.status(400).json({ error: 'same_price' });
   const paid = paidEntryShortfall(task, 'scales', newReward);
-  if (paid) return res.status(400).json({ error: 'reward_below_entry_cost', ...paid, currency: 'scales' });
+  if (paid) return res.status(400).json({ error: 'reward_below_entry_cost', ...paid, currency: 'crown' });
   if (isManualAd(task) && (task.proofs || []).some(p => p.status === 'pending')) return res.status(400).json({ error: 'has_pending_proofs' });
   if (isContractAd(task) && contractReserved(task) > 0) return res.status(400).json({ error: 'has_active_takers' });
   const player = db.getPlayer(req.telegramId);
   if (!player) return res.status(404).json({ error: 'player_not_found' });
   const left = Math.max(0, task.budgetLeft ?? 0);
   const r = scalesResettle(task, newReward, left);
-  const mv = scalesMove(player, r.charge);
+  const mv = scalesMove(player, r.charge, isFundAd(task));
   if (mv.error) return res.status(400).json(mv.error);
   const rec = db.upsertTask(task.id, {
     ...task, rewardScales: newReward, feeUnit: r.fu,
@@ -2058,18 +2071,17 @@ function repriceScales(req, res, task) {
     scalesLeft: r.target, feeLeft: r.targetFee,
   });
   // delta > 0 — вернули рекламодателю, < 0 — доплатил (как у других валют)
-  res.json({ ok: true, ad: publicAd(rec), reward: newReward, currency: 'scales', delta: -r.charge, player: publicPlayer(mv.player) });
+  res.json({ ok: true, ad: publicAd(rec), reward: toCrown(newReward), currency: 'tons', delta: toCrown(-r.charge), player: publicPlayer(mv.player) });
 }
 
 function topupScales(req, res, task) {
   const add = Math.floor(Number(req.body?.addCompletions ?? req.body?.add) || 0);
   if (add < 1) return res.status(400).json({ error: 'bad_add', min: 1 });
   const oldReward = Math.floor(task.rewardScales || 0);
-  const raw = req.body?.rewardScales ?? req.body?.reward;
-  const newReward = (raw === undefined || raw === null || raw === '') ? oldReward : Number(raw);
-  if (scalesRewardBad(newReward)) return res.status(400).json({ error: 'bad_reward_scales', min: ADS_SCALES.minReward, max: ADS_SCALES.maxReward });
+  const newReward = reqCoins(req.body) ?? oldReward;
+  if (scalesRewardBad(newReward)) return res.status(400).json({ error: 'bad_reward_ton', min: AD_MIN_TON, max: AD_MAX_TON });
   const paid = paidEntryShortfall(task, 'scales', newReward);
-  if (paid) return res.status(400).json({ error: 'reward_below_entry_cost', ...paid, currency: 'scales' });
+  if (paid) return res.status(400).json({ error: 'reward_below_entry_cost', ...paid, currency: 'crown' });
   if (newReward !== oldReward) {
     if (isManualAd(task) && (task.proofs || []).some(p => p.status === 'pending')) return res.status(400).json({ error: 'has_pending_proofs' });
     if (isContractAd(task) && contractReserved(task) > 0) return res.status(400).json({ error: 'has_active_takers' });
@@ -2078,7 +2090,7 @@ function topupScales(req, res, task) {
   if (!player) return res.status(404).json({ error: 'player_not_found' });
   const left = Math.max(0, task.budgetLeft ?? 0);
   const r = scalesResettle(task, newReward, left + add);
-  const mv = scalesMove(player, r.charge);
+  const mv = scalesMove(player, r.charge, isFundAd(task));
   if (mv.error) return res.status(400).json(mv.error);
   const newLeft = left + add, newTotal = (task.budgetTotal || 0) + add;
   const nextStatus = task.adStatus === 'pending' ? 'pending' : 'approved';
@@ -2089,7 +2101,7 @@ function topupScales(req, res, task) {
     scalesLeft: r.target, feeLeft: r.targetFee,
     budgetTotal: newTotal, budgetLeft: newLeft, active: newLeft > 0, adStatus: newLeft > 0 ? nextStatus : task.adStatus,
   });
-  res.json({ ok: true, ad: publicAd(rec), added: add, charge: r.charge, reward: newReward, currency: 'scales',
+  res.json({ ok: true, ad: publicAd(rec), added: add, charge: toCrown(r.charge), reward: toCrown(newReward), currency: 'tons',
     budgetLeft: newLeft, budgetTotal: newTotal, player: publicPlayer(mv.player) });
 }
 
@@ -2102,8 +2114,8 @@ function scalesReleaseSweep() {
     const r = scalesRefund(task, scalesReserved(task));
     if (r.budget + r.fee <= 0) continue;
     db.upsertTask(task.id, { ...task, ...r.patch });
-    console.log(`[ads-scales] release ${task.id}: +${r.refunded} scales -> ${task.createdBy}`);
-    if (r.refunded > 0) notifyPlayer(task.createdBy, `↩️ По закрытому объявлению «${task.title}» возвращён остаток: ${r.refunded} золотых чешуек.`);
+    console.log(`[ads-scales] release ${task.id}: +${r.refunded} coins (0.01 CROWN) -> ${task.createdBy}`);
+    if (r.refunded > 0) notifyPlayer(task.createdBy, `↩️ По закрытому объявлению «${task.title}» возвращён остаток: ${curLabel(task, r.refunded)}.`);
   }
 }
 

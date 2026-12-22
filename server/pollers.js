@@ -1,4 +1,5 @@
 import db from './db.js';
+import { coinsPatch } from './coins.js';   // COINS-2212
 import { creditReferralFromTaskEarn } from './referral.js';   // TAXI-REF
 import { pollDeposits } from './deposits.js';
 import { getEventConfig } from './lifecycle.js';
@@ -102,10 +103,10 @@ async function retentionTick() {
       if (!member) continue;                                  // left the channel → no reward today
       const fresh = db.getPlayer(p.id) || p;                  // re-read: loop is long, avoid stale write
       db.updatePlayer(p.id, {
-        ...(isScl ? { goldScales: Math.floor(fresh.goldScales || 0) + reward } : { eggs: (fresh.eggs || 0) + reward }),
+        ...(isScl ? coinsPatch(fresh, reward) : { eggs: (fresh.eggs || 0) + reward }),
         retainPaid: { ...(fresh.retainPaid || {}), [task.id]: dayNo },
       });
-      creditReferralFromTaskEarn(p.id, reward, isScl ? 'scales' : false);   // TAXI-REF retain daily
+      creditReferralFromTaskEarn(p.id, isScl ? reward / 100 : reward, isScl);   // TAXI-REF retain daily
       console.log(`[retain] +${reward} ${isScl ? 'scales' : 'eggs'} → ${p.id} stayed on ${chat} (task ${task.id}, day ${dayNo})`);
     }
   }
