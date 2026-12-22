@@ -2,7 +2,8 @@
 const DAY = 86400;
 const WINDOW = 90 * DAY;
 
-const rewardOf = (t) => Number(t.rewardCurrency === 'tons' ? t.rewardTons : t.rewardCurrency === 'scales' ? t.rewardScales : t.rewardEggs) || 0;   // ADS-SCALES
+const rewardOf = (t) => Number(t.rewardCurrency === 'tons' ? t.rewardTons : t.rewardCurrency === 'scales' ? (Number(t.rewardScales) || 0) / 100 : t.rewardEggs) || 0;   // COINS-2212: монетки → CROWN
+const curOf = (t) => (t.rewardCurrency === 'scales' ? 'tons' : t.rewardCurrency || 'eggs');
 const median = (a) => {
   if (!a.length) return null;
   const s = [...a].sort((x, y) => x - y);
@@ -40,10 +41,10 @@ function statsOf(task, idx) {
 }
 
 export function priceHint(tasks, idx, { type, currency, price }, now) {
-  const cur = (currency === 'eggs' || currency === 'scales') ? currency : 'tons';   // ADS-SCALES
+  const cur = currency === 'eggs' ? 'eggs' : 'tons';   // COINS-2212
   const history = [];
   for (const t of tasks) {
-    if (!t.adStatus || t.type !== type || (t.rewardCurrency || 'eggs') !== cur) continue;
+    if (!t.adStatus || t.type !== type || curOf(t) !== cur) continue;
     const created = Number(t.createdAt) || 0;
     const total = Number(t.budgetTotal) || 0;
     if (total < 1 || now - created > WINDOW || now - created < DAY) continue;

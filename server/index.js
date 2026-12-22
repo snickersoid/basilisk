@@ -26,10 +26,12 @@ import { partnerRouter } from './routes/partner.js';   // TASK-OWNER 26.11: вл
 import linkRouter from './routes/link.js';
 import crownpayRouter, { crownpayFulfilRouter } from './routes/crownpay.js';
 import goldenRouter, { internalGoldenRouter } from './routes/golden.js';
+import { startScalesOff } from './scales-off.js';   // COINS-2212
 import scalesMktRouter from './routes/scalesmkt.js';   // SCALES-MKT: рынок золотых чешуек
 import eggsGameRouter, { eggsAuth } from './routes/eggsgame.js';   // EGGS-BANK: яйца из мини-игры на баланс (Олег 21.11.2026)   // золотые яйца: рынок и отправка в Crown Miner (Олег 18.10.2026)   // CrownPay: пополнение через CROWN (пока владелец)
 import crusherRouter from './routes/crusher.js';   // CRUSHER: «Дробилка» золотых яиц (Олег 26.11.2026)
 import shareRouter, { shareServeRouter, sharePageRouter } from './routes/share.js';
+import vidikTasksRouter from './routes/vidik-tasks.js';   // VIDIK-TASKS 22.12: задания Видика в списке «Гонцов»
 import { startVidikApi } from './routes/vidik.js';   // VIDIK-API: банк CROWN для Видика, отдельный порт
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -87,6 +89,7 @@ app.use('/api/referral', apiLimiter, telegramAuth, referralRouter);
 app.use('/api/link', apiLimiter, telegramAuth, linkRouter);
 app.use('/api/golden', apiLimiter, telegramAuth, goldenRouter);
 app.use('/api/scales-market', apiLimiter, telegramAuth, scalesMktRouter);   // SCALES-MKT
+app.use('/api/vidik-tasks', apiLimiter, telegramAuth, vidikTasksRouter);   // VIDIK-TASKS
 app.use('/api/crusher', apiLimiter, telegramAuth, crusherRouter);   // CRUSHER
 app.use('/api/eggsgame', apiLimiter, eggsAuth, eggsGameRouter);   // EGGS-BANK; EGGS-NZ 24.11: вход и из «Новых Земель»
 
@@ -135,6 +138,7 @@ async function main() {
   await db.init();
   await initEventWallets();
   startPollers();
+  startScalesOff();   // COINS-2212: чешуйки → CROWN
   app.listen(PORT, () => console.log(`[basilisk] server listening on :${PORT}`));
   startVidikApi();   // VIDIK-API: включается только при VIDIK_API=1
 }

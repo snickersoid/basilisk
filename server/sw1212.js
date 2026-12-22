@@ -24,7 +24,7 @@ export function swAt() {
   return Number.isFinite(at) && at > 0 ? Math.floor(at) : SW1212_DEFAULT_AT;
 }
 export function swOn(now = Math.floor(Date.now() / 1000)) { return now >= swAt(); }
-export function scalesMarketOn(now) { return swOn(now) && raw().scalesMarketOn === true; }
+export function scalesMarketOn() { return false; }   // COINS-2212: рынка чешуек больше нет (было: swOn(now) && raw().scalesMarketOn === true)
 export function eggAdsAutoCancelOn(now) { return swOn(now) && raw().eggAdsAutoCancel === true; }
 export function swState(now = Math.floor(Date.now() / 1000)) {
   return { at: swAt(), on: swOn(now), scalesMarket: scalesMarketOn(now), eggAdsAutoCancel: eggAdsAutoCancelOn(now) };

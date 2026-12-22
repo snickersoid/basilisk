@@ -38,6 +38,9 @@ const fmt1 = (n) => (Number(n) || 0).toFixed(1);
 // CRUSHER-YIELD80: пол партии игрока (50 или его авто): 80 → «80», 55.2 → «55.2»
 const fmtY = (n) => { const v = Math.round((Number(n) || 0) * 10) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
 const fmtF = (n) => { const v = Math.floor((Number(n) || 0) * 10) / 10; return Number.isInteger(v) ? fmt(v) : fmt(v) + v.toFixed(1).slice(-2); };
+// COINS-2212 (Олег 22.12.2026): 1 монетка = 0,01 CROWN. Сервер отдаёт монетки целыми, показываем CROWN.
+const c2 = (n) => { const v = Math.round((Number(n) || 0) * 10) / 10; return (v / 100).toFixed(Number.isInteger(v) ? 2 : 3); };
+const cr = (n) => c2(n) + ' CROWN';
 const hm = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
 
 function Img({ srcs, className, fallback = null }) {
@@ -47,6 +50,7 @@ function Img({ srcs, className, fallback = null }) {
   if (i >= srcs.length) return fallback;
   return <img className={className} src={srcs[i]} alt="" draggable={false} onError={() => setSt({ key, i: i + 1 })} />;
 }
+const OldIc = () => <img className="cr-ic" src="/art2/scale.webp" alt="" />;   // COINS-2212: старая чешуйка — только на вкладке обмена
 const ScaleIc = ({ s }) => <Img className={s ? 'cr-ic cr-ic--s' : 'cr-ic'} srcs={[CR_ART.scale, CR_ART.scaleSmall]} fallback={<i className={`cr-scale-css ${s ? 'cr-ic--s' : ''}`} />} />;
 
 function useCountUp(target, ms = 1300) {
@@ -63,7 +67,7 @@ function useCountUp(target, ms = 1300) {
 
 function errText(e) {
   const c = e?.message || '';
-  const map = { not_enough_golden: 'crusher.errGolden', not_enough_scales: 'crusher.errScales', hopper_full: 'crusher.errHopper', max_level: 'crusher.errMax', run_active: 'crusher.errRun',
+  const map = { not_enough_golden: 'crusher.errGolden', not_enough_scales: 'crusher.errScales', assemble_closed: 'crusher.oldClosed', hopper_full: 'crusher.errHopper', max_level: 'crusher.errMax', run_active: 'crusher.errRun',
     not_enough_wood: 'crusher.fuel.errWood', not_enough_ore: 'crusher.fuel.errOre', /* CRUSHER-FUEL */ not_enough_feed_wood: 'crusher.stoke.errFeed', not_enough_feed_ore: 'crusher.stoke.errFeed', bad_amount: 'crusher.stoke.errAmount', feed_empty: 'crusher.stoke.feedEmpty', tier_cap: 'crusher.errTierCap', max_tier: 'crusher.errMaxTier', bad_pay: 'crusher.err' };
   return t(map[c] || 'crusher.err');
 }
@@ -79,7 +83,7 @@ function PriceTag({ p }) {
     <span className="cr-price">
       {p.wood > 0 && <span><WoodIc />{fmtK(p.wood)}</span>}
       {p.ore > 0 && <span><OreIc />{fmtK(p.ore)}</span>}
-      {p.scales > 0 && <span><ScaleIc s />{fmtK(p.scales)}</span>}
+      {p.scales > 0 && <span><ScaleIc s />{c2(p.scales)}</span>}
     </span>
   );
 }
@@ -185,17 +189,17 @@ function PlayTab({ st, setSt, busy, setBusy, setMsg, playing, setPlaying, act })
       <div className="cr-playtab">
         <div className="card accent cr-res">
           <div className="section-title">{t('crusher.resCaught', { n: res.caught, m: res.useful || 100 })}</div>
-          <div className="cr-res__big">+{fmt(gain)} <ScaleIc /></div>
+          <div className="cr-res__big">+{c2(gain)} <ScaleIc /></div>
           <div className="farm-bar cr-res__bar">
-            <div className="fb-item"><span>{t('crusher.resPerEgg', { n: fmt1(res.perEgg), e: res.eggs })}</span></div>
+            <div className="fb-item"><span>{t('crusher.resPerEgg', { n: cr(res.perEgg), e: res.eggs })}</span></div>
             <div className="fb-sep" />
-            <div className="fb-item cr-burn"><span>{t('crusher.resBurned', { n: fmt(res.burned) })}</span></div>
+            <div className="fb-item cr-burn"><span>{t('crusher.resBurned', { n: cr(res.burned) })}</span></div>
           </div>
-          {!res.rejected && res.floorBy && res.perEgg > res.caught && <div className="cr-res__row cr-run">{t(res.floorBy === 'auto' ? 'crusher.resByAuto' : 'crusher.resByMin', { c: res.caught, n: fmtY(res.perEgg) })}</div>}
+          {!res.rejected && res.floorBy && res.perEgg > res.caught && <div className="cr-res__row cr-run">{t(res.floorBy === 'auto' ? 'crusher.resByAuto' : 'crusher.resByMin', { c: res.caught, n: cr(res.perEgg) })}</div>}
           <div className="cr-res__row">{t('crusher.resScore', { n: fmt(res.score), c: res.maxCombo })}</div>
           {res.weekRecord ? <div className="cr-res__rec">{t('crusher.resNewRecord')}</div>
             : st.week?.me ? <div className="cr-res__row cr-dim">{t('crusher.resRecord', { n: fmt(st.week.me.score), p: st.week.me.place })}</div> : null}
-          {res.rejected && <div className="cr-res__row cr-dim">{t('crusher.resFloor', { n: res.perEgg })}</div>}
+          {res.rejected && <div className="cr-res__row cr-dim">{t('crusher.resFloor', { n: cr(res.perEgg) })}</div>}
         </div>
         <button type="button" className="btn primary big" onClick={() => setRes(null)}>{t('crusher.again')}</button>
       </div>
@@ -206,7 +210,7 @@ function PlayTab({ st, setSt, busy, setBusy, setMsg, playing, setPlaying, act })
     const left = Math.max(0, run.abandonAt - st.now);
     return (
       <div className="card cr-col">
-        <p>{t('crusher.unfinished', { n: run.eggs, m: fmtY(run.floor ?? st.cfg.floor), t: hm(left) })}</p>
+        <p>{t('crusher.unfinished', { n: run.eggs, m: cr(run.floor ?? st.cfg.floor), t: hm(left) })}</p>
         <button type="button" className="btn" disabled={busy} onClick={() => finish(run.sessionId, [], null)}>{t('crusher.unfinishedClose')}</button>
       </div>
     );
@@ -215,14 +219,14 @@ function PlayTab({ st, setSt, busy, setBusy, setMsg, playing, setPlaying, act })
   return (
     <div className="cr-playtab">
       <div className="card cr-rules">
-        <div className="section-title">{t('crusher.rulesTitle')} <Tip id="cr_rules" vars={{ min: fmtY(st.crusher.floor ?? st.cfg.floor), nom: st.cfg.floor + st.cfg.span }} /></div>
+        <div className="section-title">{t('crusher.rulesTitle')} <Tip id="cr_rules" vars={{ min: c2(st.crusher.floor ?? st.cfg.floor), nom: c2(st.cfg.floor + st.cfg.span) }} /></div>
         <ul>
           <li>{t('crusher.rule1')}</li>
           <li><span className="cr-rune-dot" /> {t('crusher.rule2')}</li>
           <li><span className="cr-slag-dot" /> {t('crusher.rule3')}</li>
           <li>{t('crusher.rule4')}</li>
         </ul>
-        <small>{t('crusher.yieldHint', { a: fmtY(st.crusher.floor ?? st.cfg.floor), b: st.cfg.floor + st.cfg.span })}</small>
+        <small>{t('crusher.yieldHint', { a: c2(st.crusher.floor ?? st.cfg.floor), b: c2(st.cfg.floor + st.cfg.span) })}</small>
       </div>
       {have < 1 ? (
         <div className="card cr-col cr-empty"><Img className="cr-empty__egg" srcs={[CR_ART.egg]} /><p>{t('crusher.empty')}</p></div>
@@ -277,12 +281,12 @@ function AutoTab({ st, act, busy }) {
         <div className="cr-hopper">
           <Crowned place={c.crown}><Img className="cr-hopper__img" srcs={[CR_ART.crusher]} /></Crowned>
           <div>
-            <span>{t('crusher.autoSpeed', { n: c.speed })} · {t('crusher.autoYield', { n: fmt1(c.master) })}</span>
+            <span>{t('crusher.autoSpeed', { n: c.speed })} · {t('crusher.autoYield', { n: cr(c.master) })}</span>
             <span className={c.hopper > 0 && left > 0 && !c.outOfFuel ? 'cr-run' : 'cr-dim'}>{c.hopper > 0 && left > 0 && !c.outOfFuel /* CRUSHER-FUEL: без топлива не «мелет» */ ? t('crusher.autoRuns', { t: hm(left) }) : t('crusher.autoStopped')}</span>
           </div>
         </div>
         <div className="farm-bar cr-pending">
-          <div className="fb-item"><ScaleIc s /><span><b>{fmtF(c.pending)}</b> {t('crusher.autoPending', { n: '' }).replace(/[:：]\s*$/, '')}</span></div>
+          <div className="fb-item"><ScaleIc s /><span><b>{c2(c.pending)}</b> {t('crusher.autoPending', { n: '' }).replace(/[:：]\s*$/, '')}</span></div>
           <div className="fb-spacer" />
           <button type="button" className="fb-exp" disabled={busy || c.pending < 1} onClick={() => act('/collect', {})}>{t('crusher.autoCollect')}</button>
         </div>
@@ -295,7 +299,7 @@ function AutoTab({ st, act, busy }) {
           <button type="button" className="btn" disabled={busy || c.hopper < 1} onClick={() => act('/hopper/unload', {})}>{t('crusher.autoUnload')}</button>
         </div>
       </div>
-      <p className="cr-note-s">{t('crusher.autoNote', { a: st.cfg.nominalPerEgg, b: fmt1(c.master), h: st.cfg.offlineMaxHours })}</p>
+      <p className="cr-note-s">{t('crusher.autoNote', { a: cr(st.cfg.nominalPerEgg), b: cr(c.master), h: st.cfg.offlineMaxHours })}</p>
     </div>
   );
 }
@@ -338,7 +342,7 @@ function UpTab({ st, act, busy }) {
             <img className="cr-up__ic" src={UP_IC[b]} alt="" />
             <div className="cr-up__txt">
               <b>{t(name)} <span className="cr-lvl">{t('crusher.upLevel', { n: u.level, m: c.cap })}</span></b>
-              <small>{t(unit, { n: b === 'master' ? fmt1(u.value) : u.value })}{u.next != null ? <> → <em>{t(unit, { n: b === 'master' ? fmt1(u.next) : u.next })}</em></> : ''}</small>
+              <small>{t(unit, { n: b === 'master' ? cr(u.value) : u.value })}{u.next != null ? <> → <em>{t(unit, { n: b === 'master' ? cr(u.next) : u.next })}</em></> : ''}</small>
               {u.capped && <small className="cr-warn">{t('crusher.tierCap')}</small>}
             </div>
             <button type="button" className={`btn small cr-up__buy${ok ? ' primary' : ''}`} disabled={busy || u.cost == null || !ok} onClick={() => act('/upgrade', { branch: b, payWith: pay })}>
@@ -356,17 +360,18 @@ function UpTab({ st, act, busy }) {
 // ───────── вкладка «Собрать яйцо» ─────────
 function AsmTab({ st, act, busy }) {
   const cost = st.cfg.assembleCost;
-  const can = Math.min(st.cfg.maxEggsPerRun, Math.floor(st.goldScales / cost));
+  const can = Math.min(st.cfg.maxEggsPerRun, Math.floor(st.oldScales / cost));   // COINS-2212: только старые чешуйки
   return (
     <div className="card cr-col cr-asm">
       <div className="section-title">{t('crusher.assembleTitle')} <Tip id="cr_assemble" vars={{ n: fmt(cost), pct: Math.round(st.cfg.assembleFeePct * 100) }} /></div>
-      <div className="cr-asm__eq"><span><ScaleIc /> {fmt(cost)}</span><b>=</b><span><Img className="cr-asm__egg" srcs={[CR_ART.egg]} /> 1</span></div>
+      <small>{t('crusher.oldNote', { n: fmt(st.oldScales), c: cr(st.oldScales), d: new Date(st.scalesUntil).toISOString().slice(5, 10).split('-').reverse().join('.') })}</small>
+      <div className="cr-asm__eq"><span><OldIc /> {fmt(cost)}</span><b>=</b><span><Img className="cr-asm__egg" srcs={[CR_ART.egg]} /> 1</span></div>
       <small>{t('crusher.assembleCost', { n: fmt(cost), pct: Math.round(st.cfg.assembleFeePct * 100) })}</small>
       <div className="cr-btns">
         <button type="button" className="btn primary" disabled={busy || can < 1} onClick={() => act('/assemble', { count: 1 })}>{t('crusher.assembleBtn')}</button>
         {can > 1 && <button type="button" className="btn" disabled={busy} onClick={() => act('/assemble', { count: can })}>{t('crusher.assembleAll', { n: can })}</button>}
       </div>
-      {can < 1 && <small className="cr-dim">{t('crusher.needScales', { n: fmt(cost - (st.goldScales % cost)) })}</small>}
+      {can < 1 && <small className="cr-dim">{t('crusher.needScales', { n: fmt(cost - (st.oldScales % cost)) })}</small>}
     </div>
   );
 }
@@ -464,7 +469,7 @@ function CrusherScreen({ onClose }) {
     try {
       const r = await post('/api/crusher' + path, { ...body, reqId: newReqId() });
       crHaptic('success'); setSt(r);
-      if (r.got != null) setMsg(t('crusher.collected', { n: fmt(r.got) }));
+      if (r.got != null) setMsg(t('crusher.collected', { n: cr(r.got) }));
       if (r.assembled != null) setMsg(t('crusher.assembled', { n: r.assembled }));
       if (path === '/rebuild' && r.tier) setMsg(t('crusher.rebuilt', { name: tierName(r.tier) }));
       if (path === '/stoke' && r.stoked) setMsg(t('crusher.stoke.done', { w: fmtK(r.stoked.wood), o: fmtK(r.stoked.ore) }));   // CRUSHER-FUEL
@@ -472,7 +477,7 @@ function CrusherScreen({ onClose }) {
   };
 
   // иконки вкладок — из набора иконок игры (/assets/ui), плитки — как в нижнем меню (tabbtn)
-  const tabs = [['play', 'crusher.tabPlay', UI('i-gold-egg')], ['auto', 'crusher.tabAuto', UI('icon-nest')], ['up', 'crusher.tabUp', UI('icon-glory')], ['asm', 'crusher.tabAsm', UI('icon-egg-gold')]];
+  const tabs = [['play', 'crusher.tabPlay', UI('i-gold-egg')], ['auto', 'crusher.tabAuto', UI('icon-nest')], ['up', 'crusher.tabUp', UI('icon-glory')], ...(st?.oldScales > 0 ? [['asm', 'crusher.tabAsm', UI('icon-egg-gold')]] : [])];   // COINS-2212: сборка — только пока есть старые чешуйки
   return (
     <div className="cr-overlay" role="dialog" aria-label={t('crusher.title')}>
       <div className="cr-top">
@@ -482,9 +487,9 @@ function CrusherScreen({ onClose }) {
       <div className="farm-bar cr-bal">
         <div className="fb-item" title={t('crusher.golden')}><img className="icn" src={UI('i-gold-egg')} alt="" /><span><b>{st ? fmt(st.goldenEggs) : '…'}</b> <small>{t('crusher.golden')}</small></span></div>
         <div className="fb-sep" />
-        <div className="fb-item" title={t('crusher.scales')}><ScaleIc s /><span><b>{st ? fmt(st.goldScales) : '…'}</b> <small>{t('crusher.scales')}</small></span><Tip id="cr_scales" /></div>
+        <div className="fb-item" title={t('crusher.scales')}><ScaleIc s /><span><b>{st ? c2(st.goldScales) : '…'}</b> <small>{t('crusher.scales')}</small></span><Tip id="cr_scales" /></div>
       </div>
-      <div className="cr-tabs" role="tablist">
+      <div className="cr-tabs" role="tablist" style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}>
         {tabs.map(([k, l, ic]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={`tabbtn${tab === k ? ' active' : ''}`} onClick={() => { setTab(k); setMsg(''); }}>
             <img className="ti-img" src={ic} alt="" /><span className="tl">{t(l)}</span>
@@ -502,11 +507,11 @@ function CrusherScreen({ onClose }) {
       {st && tab === 'play' && <PlayTab st={st} setSt={setSt} busy={busy} setBusy={setBusy} setMsg={setMsg} playing={playing} setPlaying={setPlaying} act={act} />}
       {st && tab === 'auto' && <AutoTab st={st} act={act} busy={busy} />}
       {st && tab === 'up' && <UpTab st={st} act={act} busy={busy} />}
-      {st && tab === 'asm' && <AsmTab st={st} act={act} busy={busy} />}
+      {st && tab === 'asm' && st.oldScales > 0 && <AsmTab st={st} act={act} busy={busy} />}
       {st && tab === 'asm' && st.sw1212?.scalesMarket && <button type="button" className="btn" style={{ width: '100%', marginTop: 8 }} onClick={() => { onClose?.(); window.dispatchEvent(new CustomEvent('bsk-go-market', { detail: 'scales' })); }}>{t('smk.sellLink')}</button>}   {/* SCALES-MKT */}
       {tab === 'top' && <TopTab />}   {/* CRUSHER-RATING */}
       <div className="cr-fine">
-        <p>{t('crusher.burnNote', { a: fmtY(st?.crusher?.floor ?? CR_CFG.active.floor), b: CR_CFG.nominalPerEgg, m: CR_CFG.active.floor })}</p>
+        <p>{t('crusher.burnNote', { a: cr(st?.crusher?.floor ?? CR_CFG.active.floor), b: cr(CR_CFG.nominalPerEgg), m: cr(CR_CFG.active.floor) })}</p>
         <p>{t('crusher.noTrade', { n: CR_CFG.assemble.totalCost })}</p>
         <p className="cr-soon">{st?.sw1212?.on ? t('sw.taxiNow') : t('crusher.soon')}</p>{/* PKG-1212 */}
       </div>
@@ -535,12 +540,12 @@ export default function Crusher({ player, onClose }) {
       try { if (swipesWere === true) tg?.enableVerticalSwipes?.(); } catch {}
     };
   }, [open, close, hasBack]);
-  const g = Math.floor(player?.goldenEggs || 0), s = Math.floor(player?.goldScales || 0);
+  const g = Math.floor(player?.goldenEggs || 0), s = (Number(player?.crown) || 0).toFixed(2);   // COINS-2212
   return (
     <>
       <button type="button" className="share-bar eggs-bar crusher-bar" onClick={() => { crHaptic('light'); crAudioUnlock(); setOpen(true); }}>
         <Img className="share-bar__ic" srcs={[CR_ART.crusher, CR_ART.egg]} />
-        <span className="share-bar__txt"><b>{t('crusher.title')} <Tip id="crusher_bar" /></b><small>{t('crusher.sub', { g: fmt(g), s: fmt(s) })}</small></span>
+        <span className="share-bar__txt"><b>{t('crusher.title')} <Tip id="crusher_bar" /></b><small>{t('crusher.sub', { g: fmt(g), s })}</small></span>
         <span className="share-bar__go">{t('crusher.go')} ▶</span>
       </button>
       {open && createPortal(<CrusherScreen onClose={close} />, document.body)}

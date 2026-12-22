@@ -27,7 +27,7 @@ export const tierBodySrc = (tier) => tierSrcs(tier, 'crusher_body')[0];
 export const CR_ART = {
   crusher: A2('crusher_body'), body: A2('crusher_body'), rim: A2('crusher_rim'), roller: A2('crusher_roller'), gear: A2('crusher_gear'),
   glow: A2('crusher_glow'), window: A2('crusher_window_bg'), bg: A2('game_bg'), bowl: A2('bowl'), bowlGlow: A2('bowl_glow'),
-  rune: A2('rune'), slag: A2('slag'), slagAlt: A2('slag_alt'), scale: A2('scale'), scaleSmall: A2('scale_small'), sparkle: A2('scale_sparkle'),
+  rune: A2('rune'), slag: A2('slag'), slagAlt: A2('slag_alt'), scale: '/art/ui/crown.webp?v=cr4', scaleSmall: '/art/ui/crown.webp?v=cr4' /* COINS-2212: падают монетки CROWN */, sparkle: A2('scale_sparkle'),
   crack1: A2('egg_crack1'), crack2: A2('egg_crack2'), egg: '/art/egg_gold.png?v=6',
 };
 
@@ -268,7 +268,7 @@ export default function CrusherGame({ seed, eggs, tier = 5, floor, onFinish, onQ
           if (hit) {
             S.shrinkUntil = it.tCatch + MECH.slagPenalty.durationSec; S.streak = 0; S.score = Math.max(0, S.score - MECH.slagPenalty.scoreDrop);
             status.set(it.id, 'slag'); S.bowlRed = 0.5;
-            addFx({ k: 'txt', x: bxx, y: BOWL_Y - 40, s: `−${MECH.slagPenalty.scoreDrop}`, c: '#ff7a5a', t: S.gt });
+            addFx({ k: 'txt', x: bxx, y: BOWL_Y - 40, s: `−${MECH.slagPenalty.scoreDrop} ★`, c: '#ff7a5a', t: S.gt });
             crHaptic('heavy'); sfx.slag();
           } else status.set(it.id, 'dodged');
           continue;
@@ -280,7 +280,8 @@ export default function CrusherGame({ seed, eggs, tier = 5, floor, onFinish, onQ
         const pts = Math.round(MECH.combo.baseScore * mult);
         S.score += pts; S.streak++; S.maxCombo = Math.max(S.maxCombo, S.streak); S.comboPulse = 1; S.bowlHit = 0;
         if (it.type === 'scale') { crHaptic('light'); sfx.ding(S.streak); }
-        addFx({ k: 'txt', x: bxx + (Math.random() - 0.5) * 24, y: BOWL_Y - 34, s: `+${pts}`, c: '#ffe27a', t: S.gt });
+        // COINS-2212: одна пойманная монетка = 0,01 CROWN с каждого яйца партии
+        addFx({ k: 'txt', x: bxx + (Math.random() - 0.5) * 24, y: BOWL_Y - 34, s: `+${(eggs / 100).toFixed(2)}`, c: '#ffe27a', t: S.gt });
       }
     };
 
@@ -583,8 +584,10 @@ export default function CrusherGame({ seed, eggs, tier = 5, floor, onFinish, onQ
       ctx.fillStyle = S.gt >= MECH.slowMo.startTime ? '#7ad0ff' : '#f6d98a'; ctx.fillRect(0, 0, W * progress, 5);
       ctx.font = '800 20px sans-serif'; ctx.fillStyle = '#ffe9a8';
       const hs = spr.scale || spr.fallback; ctx.drawImage(hs, 12, HUD_Y - 18, 22, 22);
-      ctx.textAlign = 'left'; ctx.fillText(`${S.caught}/100`, 38, HUD_Y);
-      ctx.textAlign = 'right'; ctx.fillText(String(S.score), W - 14, HUD_Y);
+      ctx.textAlign = 'left'; ctx.fillText(`${((S.caught * eggs) / 100).toFixed(2)} CROWN`, 38, HUD_Y);
+      ctx.font = '600 12px sans-serif'; ctx.fillStyle = '#d9c48e'; ctx.fillText(`${S.caught}/100`, 38, HUD_Y + 17);
+      ctx.font = '800 20px sans-serif'; ctx.fillStyle = '#ffe9a8';
+      ctx.textAlign = 'right'; ctx.fillText(`★ ${S.score}`, W - 14, HUD_Y);
       if (S.streak > 1) {
         const mult = Math.min(MECH.combo.maxMultiplier, 1 + MECH.combo.multiplierStep * (S.streak - 1));
         ctx.textAlign = 'center'; ctx.font = `900 ${Math.round(24 + S.comboPulse * 10)}px sans-serif`;
@@ -617,7 +620,7 @@ export default function CrusherGame({ seed, eggs, tier = 5, floor, onFinish, onQ
       <button type="button" className="cr-quit" onClick={() => setAsk(true)} aria-label={t('crusher.quit')}>✕</button>
       {ask && (
         <div className="card cr-ask">
-          <p>{t('crusher.quitAsk', { n: floor ?? CFG.active.floor })}</p>
+          <p>{t('crusher.quitAsk', { n: `${((floor ?? CFG.active.floor) / 100).toFixed(2)} CROWN` })}</p>
           <div><button type="button" className="btn primary" onClick={() => setAsk(false)}>{t('crusher.quitNo')}</button><button type="button" className="btn" onClick={() => onQuit?.()}>{t('crusher.quitYes')}</button></div>
         </div>
       )}

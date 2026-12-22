@@ -20,6 +20,11 @@ import crypto from 'crypto';
 import fs from 'fs';
 import db from '../db.js';
 import { swState } from '../sw1212.js';   // PKG-1212
+import { coinsOf, coinsPatch } from '../coins.js';   // COINS-2212
+import { scalesOpen, scalesUntil, oldScalesOf } from '../scales-off.js';
+// COINS-2212 (Олег 22.12.2026): вместо чешуек падают монетки, 1 монетка = 0,01 CROWN, сразу на баланс CROWN.
+// Внутри движка поле goldScales — это CROWN игрока в монетках (coinsOf); цены «scales» — тоже монетки.
+// Старые чешуйки (players.goldScales) — только для /assemble до scalesUntil(), потом переводятся в CROWN (scales-off.js).
 import { collectEggs } from '../economy.js';
 import { CrusherEngine } from '../crusher/crusherEngine.mjs';
 
@@ -32,7 +37,7 @@ const MAX_EGGS = CFG.caps.maxEggsPerRun;
 const ABANDON_MS = 1000 * Math.max(30, Number(process.env.CRUSHER_ABANDON_SEC) || CFG.active.abandonAfterSec);
 // Партия длится 42 с + slow-mo 3/0.3 = 52 с реального времени. Быстрее — реплей не принимается (пол).
 const MIN_RUN_MS = 1000 * Math.max(0, Number(process.env.CRUSHER_MIN_RUN_SEC ?? 48));
-const REQ_KEEP = 60, LOG_KEY = 'crusherLog', LOG_KEEP = 1000, WEEK_KEY = 'crusherWeek', WEEK_KEEP = 200;
+const REQ_KEEP = 60, LOG_KEY = 'crusherLogCrown' /* COINS-2212: итоги в монетках; прежние, в чешуйках, — crusherLog */, LOG_KEEP = 1000, WEEK_KEY = 'crusherWeek', WEEK_KEEP = 200;
 const REQ_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const SID_RE = /^cr[0-9a-f]{16}$/;
 const PAY = new Set(['resources', 'scales']);
@@ -110,7 +115,7 @@ const reqs = (p) => (Array.isArray(p.crusherReqs) ? p.crusherReqs : []);
 const remember = (p, entry) => [...reqs(p), entry].slice(-REQ_KEEP);
 const findReq = (p, key) => reqs(p).find((x) => x && x.id === key) || null;
 // срез для движка: балансы, дробилка и только wood/ore из feed
-const slice = (p) => ({ goldenEggs: int(p.goldenEggs), goldScales: int(p.goldScales), crusher: p.crusher || null,
+const slice = (p) => ({ goldenEggs: int(p.goldenEggs), goldScales: coinsOf(p) /* COINS-2212 */, crusher: p.crusher || null,
   feed: { wood: num(p.feed?.wood), ore: num(p.feed?.ore) } });
 // дельта дерева/руды, записанная поверх АКТУАЛЬНОГО feed игрока (food и прочее не трогаем)
 function feedPatch(id, before, after) {
@@ -143,12 +148,12 @@ function closeAbandoned(p, now) {
   const run = p.crusherRun;
   const res = engine.settleAbandoned(run.eggs, runMaster(run, p.crusher));   // CRUSHER-YIELD80: пол = max(50, авто игрока)
   const upd = db.updatePlayer(p.id, {
-    goldScales: int(p.goldScales) + res.scales, crusherRun: null,
+    ...coinsPatch(p, res.scales), crusherRun: null,
     ...(p.crusher && typeof p.crusher === 'object' ? { crusher: { ...p.crusher, totalEggs: int(p.crusher.totalEggs) + int(run.eggs) } } : {}),   // CRUSHER-RATING
     crusherReqs: remember(p, { id: run.id, op: 'finish', res: { caught: 0, useful: 100, r: 0, perEgg: res.perEgg, scales: res.scales, burned: res.burned, score: 0, maxCombo: 0, eggs: run.eggs, abandoned: true, floor: res.floor, floorBy: res.floorBy }, at: now }),
   });
   logOp({ op: 'run', id: String(p.id), sid: run.id, eggs: run.eggs, scales: res.scales, burned: res.burned, abandoned: true, sec: Math.round((now - run.startedAt) / 1000), at: Math.floor(now / 1000) });
-  console.log(`[crusher] ${p.id} брошенная партия ${run.id}: ${run.eggs} яиц → +${res.scales} чешуек (пол)`);
+  console.log(`[crusher] ${p.id} брошенная партия ${run.id}: ${run.eggs} яиц → +${res.scales} монеток (пол)`);
   return upd;
 }
 // CRUSHER-FUEL, мягкий переход (Олег 02.12.2026): при первом обращении к Дробилке после выкладки у дробилки без поля fuel
@@ -195,7 +200,7 @@ function view(p, sl, now, extra = {}) {
   const fu = engine.fuelOf(c);   // CRUSHER-FUEL: «хватит на N яиц» — по топке
   const fuelEggs = Math.min(fpe.wood ? Math.floor(fu.wood / fpe.wood) : Infinity, fpe.ore ? Math.floor(fu.ore / fpe.ore) : Infinity);
   return {
-    goldenEggs: sl.goldenEggs, goldScales: sl.goldScales, now, feed: { wood: Math.floor(sl.feed.wood), ore: Math.floor(sl.feed.ore) }, fuel: { wood: Math.floor(fu.wood), ore: Math.floor(fu.ore) } /* CRUSHER-FUEL */,
+    goldenEggs: sl.goldenEggs, goldScales: sl.goldScales, crownCoins: true, oldScales: scalesOpen() ? oldScalesOf(p) : 0, scalesUntil: scalesUntil() * 1000 /* COINS-2212 */, now, feed: { wood: Math.floor(sl.feed.wood), ore: Math.floor(sl.feed.ore) }, fuel: { wood: Math.floor(fu.wood), ore: Math.floor(fu.ore) } /* CRUSHER-FUEL */,
     run: run ? { sessionId: run.id, seed: run.seed, eggs: run.eggs, startedAt: run.startedAt, abandonAt: run.startedAt + ABANDON_MS, floor: engine.activeFloor(runMaster(run, c)) } : null,
     crusher: { tier, tierKey: CFG.tiers[tier - 1].key, cap, maxTier: CFG.tiers.length,
       nextTier: nt ? { id: nt.id, key: nt.key, cap: nt.cap, price: both((pw) => engine.rebuildPrice(c, pw)) } : null,
@@ -236,7 +241,7 @@ function handle(op, fn) {
       if (code === 'invariant') console.error(`[crusher] ${me} ${op}: ${e.message}`);
       return res.status(code === 'invariant' ? 500 : 400).json({ error: code, ...(e.extra || {}) });
     }
-    const patch = { goldenEggs: out.sl.goldenEggs, goldScales: out.sl.goldScales, crusher: out.sl.crusher, ...(out.patch || {}),
+    const patch = { goldenEggs: out.sl.goldenEggs, ...coinsPatch(p, out.sl.goldScales - s.sl.goldScales) /* COINS-2212 */, crusher: out.sl.crusher, ...(out.patch || {}),
       ...feedPatch(me, s.feed0, out.sl.feed), crusherReqs: remember(p, { id: reqId, op, res: out.res || null, at: now }) };
     const upd = db.updatePlayer(me, patch);
     logOp({ op, id: me, ...(out.log || {}), ground: s.ground, groundScales: s.groundScales, groundBurned: s.groundBurned,
@@ -355,7 +360,7 @@ router.post('/start', handle('start', (p, sl, now, body) => {
   const { player, fuel } = engine.startRun(sl, eggs, now, payWith);   // яйца + топливо жерновов
   const run = { id: 'cr' + crypto.randomBytes(8).toString('hex'), seed: crypto.randomInt(1, 2 ** 32 - 1), eggs, startedAt: now,
     master: int(sl.crusher?.levels?.master) || 1 };   // CRUSHER-YIELD80: «Мастер» на старте — пол партии
-  console.log(`[crusher] ${p.id} партия ${run.id}: ${eggs} яиц, топливо ${fuel.wood} дерева + ${fuel.ore} руды + ${fuel.scales} чешуек`);
+  console.log(`[crusher] ${p.id} партия ${run.id}: ${eggs} яиц, топливо ${fuel.wood} дерева + ${fuel.ore} руды + ${fuel.scales} монеток`);
   return { sl: player, patch: { crusherRun: run }, res: { sessionId: run.id, fuelPaid: fuel /* CRUSHER-FUEL: fuel в ответе — топка */ }, log: { sid: run.id, eggs, fuel, payWith } };
 }));
 
@@ -381,11 +386,11 @@ router.post('/finish', (req, res) => {
   const s = synced(p, now);
   const record = r.ok && result.score > 0 ? weekSubmit(p, result.score, result.caught, now) : false;
   result.weekRecord = record;
-  const upd = db.updatePlayer(me, { goldScales: s.sl.goldScales + r.scales, crusher: { ...s.sl.crusher, totalEggs: int(s.sl.crusher.totalEggs) + int(run.eggs) } /* CRUSHER-RATING */, crusherRun: null, ...feedPatch(me, s.feed0, s.sl.feed),
+  const upd = db.updatePlayer(me, { ...coinsPatch(p, r.scales) /* COINS-2212 */, crusher: { ...s.sl.crusher, totalEggs: int(s.sl.crusher.totalEggs) + int(run.eggs) } /* CRUSHER-RATING */, crusherRun: null, ...feedPatch(me, s.feed0, s.sl.feed),
     crusherReqs: remember(p, { id: sid, op: 'finish', res: result, at: now }) });
   logOp({ op: 'run', id: me, sid, eggs: run.eggs, caught: result.caught, scales: r.scales, burned: r.burned, score: result.score, reason,
     sec: Math.round((now - run.startedAt) / 1000), ground: s.ground, groundScales: s.groundScales, groundBurned: s.groundBurned, autoWood: s.autoWood, autoOre: s.autoOre, at: Math.floor(now / 1000) });
-  console.log(`[crusher] ${me} партия ${sid}: поймано ${result.caught}/100, ${run.eggs}×${r.perEgg} = +${r.scales} чешуек${reason ? ' (' + reason + ')' : ''}`);
+  console.log(`[crusher] ${me} партия ${sid}: поймано ${result.caught}/100, ${run.eggs}×${r.perEgg} = +${r.scales} монеток${reason ? ' (' + reason + ')' : ''}`);
   res.json({ ok: true, ...result, ...view(upd, { ...s.sl, crusher: upd.crusher || s.sl.crusher /* CRUSHER-RATING */, goldScales: s.sl.goldScales + r.scales }, now, s) });
 });
 
@@ -425,7 +430,7 @@ router.post('/rebuild', handle('rebuild', (p, sl, now, body) => {
   const { player, cost } = engine.rebuild(sl, now, payWith);
   player.crusher = { ...player.crusher, rankAt: now };   // CRUSHER-RATING
   const tier = player.crusher.tier;
-  console.log(`[crusher] ${p.id} перестроил дробилку → облик ${tier} (${cost.wood} дерева, ${cost.ore} руды, ${cost.scales} чешуек)`);
+  console.log(`[crusher] ${p.id} перестроил дробилку → облик ${tier} (${cost.wood} дерева, ${cost.ore} руды, ${cost.scales} монеток)`);
   return { sl: player, res: { tier, price: cost }, log: { tier, price: cost, payWith } };
 }));
 
@@ -452,10 +457,12 @@ router.post('/stoke', handle('stoke', (p, sl, now, body) => {
 router.post('/assemble', handle('assemble', (p, sl, now, body) => {
   const count = parseInt1(body.count, MAX_EGGS);
   if (count == null) throw fail('bad_count', { max: MAX_EGGS });
-  const need = count * CFG.assemble.totalCost;
-  if (need > sl.goldScales) throw fail('not_enough_scales', { have: sl.goldScales, need });
-  const { player, cost } = engine.assemble(sl, count);
-  return { sl: player, res: { assembled: count, cost }, log: { count, cost } };
+  // COINS-2212: только из СТАРЫХ чешуек и только до scalesUntil(); за CROWN яйцо не собирается (это обошло бы лимит лаборатории)
+  if (!scalesOpen()) throw fail('assemble_closed');
+  const need = count * CFG.assemble.totalCost, have = oldScalesOf(p);
+  if (need > have) throw fail('not_enough_scales', { have, need });
+  const { player, cost } = engine.assemble({ ...sl, goldScales: have }, count);
+  return { sl: { ...player, goldScales: sl.goldScales }, patch: { goldScales: have - cost }, res: { assembled: count, cost }, log: { count, cost } };
 }));
 
 export default router;
