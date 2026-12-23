@@ -36,7 +36,20 @@ export function convertScales() {
 function tick() {
   try { scalesMktCloseAll(); convertScales(); } catch (e) { console.error('[scales-off]', e.message); }
 }
+// Олег 22.12.2026: его чешуйки (бывший рекламный фонд) → CROWN по 0,1, один раз. Списание, зачисление и метка — одна запись.
+const OWNER_CONV = { n: 285539, rate: 0.1 };
+export function convertOwnerScales() {
+  const p = db.getPlayer(FUND_ID);
+  if (!p || p.ownerScalesConv) return false;
+  const q = Math.floor(Number(p.goldScales) || 0);
+  if (q !== OWNER_CONV.n) { console.log(`[scales-off] владелец: чешуек ${q}, ждали ${OWNER_CONV.n} — не перевожу`); return false; }
+  const add = +(q * OWNER_CONV.rate).toFixed(2), before = Number(p.crown) || 0;
+  db.updatePlayer(FUND_ID, { goldScales: 0, crown: +(before + add).toFixed(2), ownerScalesConv: { n: q, rate: OWNER_CONV.rate, crown: add, before, at: sec() } });
+  console.log(`[scales-off] владелец: ${q} чешуек × ${OWNER_CONV.rate} = +${add} CROWN (${before} → ${db.getPlayer(FUND_ID).crown})`);
+  return true;
+}
 export function startScalesOff() {
+  try { convertOwnerScales(); } catch (e) { console.error('[scales-off]', e.message); }
   if (!scalesOffState()) { const at = sec(); db.setSetting(KEY, { at, until: at + WINDOW_SEC }); console.log(`[scales-off] чешуйки закрыты, окно сборки ${WINDOW_SEC} с`); }
   tick();
   setInterval(tick, 60_000).unref?.();

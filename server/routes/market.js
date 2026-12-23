@@ -145,6 +145,26 @@ router.post('/list', (req, res) => {
   res.json({ ok: true, order: { id: order.id, amount: order.amount, pricePerUnit: order.pricePerUnit }, player: publicPlayer(player) });
 });
 
+// Расчёт одного лота в CROWN (общий для /buy и /buy-many): покупатель платит
+// crownTotal, продавец получает сумму минус комиссия, рефереру покупателя — доля
+// комиссии, остаток комиссии — в казну. Возвращает обновлённого покупателя.
+// opts.quiet — без уведомления продавцу и без строки в общий чат (сводку шлёт вызыватель).
+function settleCrownBuy(buyer, order, crownTotal, now, opts = {}) {
+  const fee = +(crownTotal * MARKET.feePct).toFixed(2);
+  const sellerGets = +(crownTotal - fee).toFixed(2);
+  db.updateOrder(order.id, { status: 'sold', buyerId: buyer.id, soldAt: now, crownPaid: crownTotal });
+  const next = db.updatePlayer(buyer.id, { crown: +((buyer.crown || 0) - crownTotal).toFixed(2), eggs: (buyer.eggs || 0) + order.amount });
+  const seller = db.getPlayer(order.sellerId);
+  if (seller) db.updatePlayer(seller.id, { crown: +((seller.crown || 0) + sellerGets).toFixed(2) });
+  if (!opts.quiet) {
+    notifyPlayer(order.sellerId, `💰 Твой лот <b>${order.amount} 🥚</b> продан за ${crownTotal} CROWN!\nЗачислено <b>${sellerGets} CROWN</b> на баланс.`);
+    postEggSaleToChat(seller || { id: order.sellerId }, order.amount, crownTotal, 'CROWN');
+  }
+  const refBonus = creditReferralFromFeeCrown(buyer.id, crownTotal, fee);
+  treasuryCrownAdd(+(fee - refBonus).toFixed(2));
+  return { buyer: next, fee, sellerGets, refBonus };
+}
+
 // Buy an existing lot (full lot). CROWN is the market currency for everyone
 // (owner/Oleg 2026-09-24): prices are stored in TON internally, but a CROWN buy
 // converts at the live rate and settles WHOLLY in the CROWN ledger (buyer pays
@@ -172,17 +192,8 @@ router.post('/buy', (req, res) => {
 
   // Preferred path: pay in CROWN (default for everyone).
   if (!wantsTon && crownTotal != null && gooberSpendable(buyer) >= crownTotal) {
-    const fee = +(crownTotal * MARKET.feePct).toFixed(2);
-    const sellerGets = +(crownTotal - fee).toFixed(2);
-    db.updateOrder(orderId, { status: 'sold', buyerId: buyer.id, soldAt: now, crownPaid: crownTotal });
-    buyer = db.updatePlayer(buyer.id, { crown: +((buyer.crown || 0) - crownTotal).toFixed(2), eggs: (buyer.eggs || 0) + order.amount });
-    const seller = db.getPlayer(order.sellerId);
-    if (seller) db.updatePlayer(seller.id, { crown: +((seller.crown || 0) + sellerGets).toFixed(2) });
-    notifyPlayer(order.sellerId, `💰 Твой лот <b>${order.amount} 🥚</b> продан за ${crownTotal} CROWN!\nЗачислено <b>${sellerGets} CROWN</b> на баланс.`);
-    postEggSaleToChat(seller || { id: order.sellerId }, order.amount, crownTotal, 'CROWN');
-    const refBonus = creditReferralFromFeeCrown(buyer.id, crownTotal, fee);
-    treasuryCrownAdd(+(fee - refBonus).toFixed(2));
-    return res.json({ ok: true, bought: order.amount, paid: crownTotal, fee, refBonus, currency: 'crown', player: publicPlayer(buyer) });
+    const r = settleCrownBuy(buyer, order, crownTotal, now);
+    return res.json({ ok: true, bought: order.amount, paid: crownTotal, fee: r.fee, refBonus: r.refBonus, currency: 'crown', player: publicPlayer(r.buyer) });
   }
 
   // Legacy internal-TON settle (only if the buyer can cover it).
@@ -206,6 +217,58 @@ router.post('/buy', (req, res) => {
   treasuryAdd(+(fee - refBonus).toFixed(6));
 
   res.json({ ok: true, bought: order.amount, paid: totalTon, fee, refBonus, currency: 'ton', player: publicPlayer(buyer) });
+});
+
+// ── EGG-MULTI (Олег 22.12.2026): выкуп нескольких лотов одним запросом ──────────
+// Игрок отмечает лоты галочками и жмёт «Купить выбранные». Только за CROWN: звёзды
+// остаются по одному лоту (там свой счёт Telegram на каждый лот). Лоты берутся в
+// присланном порядке (клиент шлёт как на экране, сверху вниз); лот, который не
+// удалось взять (уже продан/снят, занят под оплату звёздами, не хватило CROWN),
+// пропускается — остальные выкупаются. Тот же расчёт, что и /buy, по каждому лоту;
+// продавцу и в общий чат — одна сводка на продавца, а не по строке на лот.
+const MAX_MULTI_LOTS = 500;
+router.post('/buy-many', (req, res) => {
+  let buyer = db.getPlayer(req.telegramId);
+  if (!buyer) return res.status(404).json({ error: 'player_not_found' });
+  ({ player: buyer } = collectEggs(buyer));
+  if (buyer.marketBanned) return res.status(403).json({ error: 'market_banned' });
+
+  const ids = [...new Set((Array.isArray(req.body?.orderIds) ? req.body.orderIds : []).map((x) => parseInt(x, 10)).filter(Number.isFinite))];
+  if (!ids.length) return res.status(400).json({ error: 'bad_amount' });
+  if (ids.length > MAX_MULTI_LOTS) return res.status(400).json({ error: 'too_many_lots', max: MAX_MULTI_LOTS });
+  const rate = Number(db.getSetting('crownRate', 0)) || 0;      // CROWN per 1 TON
+  if (!(rate > 0)) return res.status(400).json({ error: 'rate_unavailable' });
+  const now = Math.floor(Date.now() / 1000);
+
+  const bought = [], failed = [], bySeller = {};
+  let eggs = 0, paid = 0;
+  for (const orderId of ids) {
+    const order = db.data.eggOrders[orderId];
+    if (!order || order.status !== 'active' || order.side === 'buy') { failed.push({ id: orderId, error: 'order_unavailable' }); continue; }
+    if (order.sellerId === buyer.id) { failed.push({ id: orderId, error: 'own_order' }); continue; }
+    if (starsHeldByOther(order, buyer.id)) { failed.push({ id: orderId, error: 'order_reserved' }); continue; }
+    const totalTon = +(order.amount * order.pricePerUnit).toFixed(6);
+    const crownTotal = +(totalTon * rate).toFixed(2);
+    if (gooberSpendable(buyer) < crownTotal) { failed.push({ id: orderId, error: 'insufficient_crown', need: crownTotal, have: +(buyer.crown || 0).toFixed(2) }); continue; }
+    const r = settleCrownBuy(buyer, order, crownTotal, now, { quiet: true });
+    buyer = r.buyer;
+    bought.push({ id: orderId, amount: order.amount, paid: crownTotal });
+    eggs += order.amount; paid = +(paid + crownTotal).toFixed(2);
+    const s = bySeller[order.sellerId] || (bySeller[order.sellerId] = { lots: 0, amount: 0, total: 0, gets: 0 });
+    s.lots++; s.amount += order.amount; s.total = +(s.total + crownTotal).toFixed(2); s.gets = +(s.gets + r.sellerGets).toFixed(2);
+  }
+  for (const [sid, s] of Object.entries(bySeller)) {
+    const what = s.lots === 1 ? `Твой лот <b>${s.amount} 🥚</b>` : `Твои лоты (${s.lots} шт.) <b>${s.amount} 🥚</b>`;
+    notifyPlayer(sid, `💰 ${what} продан${s.lots === 1 ? '' : 'ы'} за ${s.total} CROWN!\nЗачислено <b>${s.gets} CROWN</b> на баланс.`);
+    postEggSaleToChat(db.getPlayer(sid) || { id: sid }, s.amount, s.total, 'CROWN');
+  }
+  if (!bought.length) {
+    // Ничего не выкупили — первая причина как ошибка запроса (не хватило CROWN / лоты уже ушли).
+    const f = failed[0];
+    return res.status(400).json({ error: f.error, need: f.need, have: f.have, failed, player: publicPlayer(buyer) });
+  }
+  console.log(`[multi-buy] ${buyer.id}: лотов ${bought.length}, яиц ${eggs}, оплачено ${paid} CROWN; не вышло ${failed.length}`);
+  res.json({ ok: true, lots: bought.length, bought, eggs, paid, failed, currency: 'crown', player: publicPlayer(buyer) });
 });
 
 // Cancel own listing — returns escrowed eggs + quota.

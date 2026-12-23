@@ -68,6 +68,7 @@ export const api = {
   marketHistory: () => req('GET', '/api/market/history'),
   listEggs: (amount, pricePerUnit) => req('POST', '/api/market/list', { amount, pricePerUnit }),
   buyOrder: (orderId) => req('POST', '/api/market/buy', { orderId }),
+  buyOrders: (orderIds) => req('POST', '/api/market/buy-many', { orderIds }),   // EGG-MULTI: выкуп отмеченных лотов одним запросом (CROWN)
   cancelOrder: (orderId) => req('POST', '/api/market/cancel', { orderId }),
   placeBid: (amount, pricePerUnit) => req('POST', '/api/market/bid', { amount, pricePerUnit }),
   fillBid: (orderId, amount) => req('POST', '/api/market/bid/fill', { orderId, amount }),
